@@ -277,6 +277,15 @@ impl Repository {
         );
     }
 
+    pub(crate) fn finish_flow(&mut self, finish: crate::flow::Finish, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::flow_not_finished(&finish.branch),
+            move |repo| repo.finish_flow_branch(&finish).map(|finished| operation::flow_finished(&finish, finished)),
+            cx,
+        );
+    }
+
     pub(crate) fn save_flow(&mut self, flow: Flow, cx: &mut Context<Self>) {
         self.write_and_report(
             None,

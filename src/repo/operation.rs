@@ -516,6 +516,64 @@ pub(crate) fn flow_started(name: &str, base: &str, updated: bool) -> SharedStrin
     }
 }
 
+pub(crate) fn flow_not_finished(branch: &str) -> SharedString {
+    format!("Couldn't finish {branch}").into()
+}
+
+fn flow_step(step: &crate::flow::Step, branch: &str) -> String {
+    use crate::flow::Step;
+    match step {
+        Step::Merge { into, .. } => format!("merge {branch} into {into}"),
+        Step::Tag { name, .. } => format!("tag {name}"),
+        Step::Push { branches, tag, .. } => {
+            let mut sent = branches.clone();
+            sent.extend(tag.clone());
+            format!("push {}", sent.join(", "))
+        }
+        Step::Delete { .. } => format!("delete {branch}"),
+    }
+}
+
+pub(crate) fn flow_finished(finish: &crate::flow::Finish, finished: crate::git::Finished) -> Outcome {
+    use crate::git::Finished;
+    let branch = &finish.branch;
+    match finished {
+        Finished::Stopped { into, left, set_aside } => {
+            let left: Vec<String> = left.iter().map(|step| flow_step(step, branch)).collect();
+            let mut message = format!("Merging {branch} into {into} stopped on a conflict. Resolve the conflicted files and commit the merge.");
+            if !left.is_empty() {
+                message.push_str(&format!(" Still to do by hand: {}.", left.join(", ")));
+            }
+            if set_aside {
+                message.push_str(" Your uncommitted changes wait in the stash.");
+            }
+            Outcome::Warning {
+                title: format!("Finishing {branch} stopped").into(),
+                message: message.into(),
+            }
+        }
+        Finished::Done { carried, unpushed, kept_there } => {
+            let done: Vec<String> = finish.steps().iter().map(|step| flow_step(step, branch)).collect();
+            let summary = format!("Finished {branch}: {}", done.join(", "));
+            let mut problems = Vec::new();
+            if !unpushed.is_empty() {
+                problems.push(format!("Couldn't push {}: push them when you can.", unpushed.join(", ")));
+            }
+            if kept_there {
+                problems.push(format!("Couldn't delete {branch} on its remote."));
+            }
+            if !problems.is_empty() {
+                return Outcome::Warning {
+                    title: summary.into(),
+                    message: problems.join(" ").into(),
+                };
+            }
+            let last = finish.merges.last().map_or(branch.as_str(), |(into, _)| into.as_str());
+            switched(summary.into(), last, carried)
+        }
+    }
+}
+
 pub(crate) fn flow_saved() -> SharedString {
     "Saved the flow settings".into()
 }

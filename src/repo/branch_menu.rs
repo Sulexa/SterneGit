@@ -39,6 +39,7 @@ pub(crate) enum BranchAction {
     ShowPull(u64),
     CreatePull,
     StartFlow(usize),
+    FinishFlow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +83,7 @@ pub(crate) struct BranchMenu {
     writing: bool,
     pulls: Option<PullOffers>,
     flow_starts: Arc<[FlowStart]>,
+    flow: Option<Arc<crate::flow::Flow>>,
     on_action: Option<Handler<(RefLabel, BranchAction)>>,
 }
 
@@ -122,6 +124,7 @@ impl BranchMenu {
             writing,
             pulls: None,
             flow_starts: Arc::from([]),
+            flow: None,
             on_action: None,
         }
     }
@@ -131,6 +134,11 @@ impl BranchMenu {
         branches: impl IntoIterator<Item = SharedString>,
     ) -> Self {
         self.checked_out_elsewhere = branches.into_iter().collect();
+        self
+    }
+
+    pub(crate) fn flow(mut self, flow: Option<crate::flow::Flow>) -> Self {
+        self.flow = flow.map(Arc::new);
         self
     }
 
@@ -206,7 +214,13 @@ impl BranchMenu {
                 .collect(),
             false => Vec::new(),
         };
+        let finishes = local
+            && self
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.finishes(&label.name).is_some());
         [
+            finishes.then(|| actions(&[FinishFlow])),
             (!starts.is_empty()).then_some(starts),
             label.can_be_checked_out().then(|| actions(&[CheckOut])),
             elsewhere.then(|| actions(&[OpenWorktree])),
@@ -258,6 +272,14 @@ impl BranchMenu {
             ),
             BranchAction::ShowPull(number) => format!("Show pull request #{number}"),
             BranchAction::CreatePull => CREATE_PULL.to_owned(),
+            BranchAction::FinishFlow => {
+                let kind = self
+                    .flow
+                    .as_ref()
+                    .and_then(|flow| flow.finishes(&label.name))
+                    .map_or_else(String::new, |kind| format!("{} ", kind.name.to_lowercase()));
+                format!("Finish {kind}{}…", label.name)
+            }
             BranchAction::StartFlow(kind) => {
                 let name = self
                     .flow_starts
@@ -427,6 +449,15 @@ mod tests {
         let remote = texts(&menu, &label("origin/develop", RefKind::RemoteBranch, false));
         assert!(remote.iter().flatten().all(|text| !text.starts_with("Start")));
         assert!(texts(&on_main(), &label("develop", RefKind::LocalBranch, false)).iter().flatten().all(|text| !text.starts_with("Start")));
+    }
+
+    #[test]
+    fn a_flow_branch_offers_its_finish_first() {
+        let flow = crate::flow::Flow::preset(Some("main"));
+        let menu = on_main().flow(Some(flow));
+        assert_eq!(texts(&menu, &label("release/1.0", RefKind::LocalBranch, false))[0], ["Finish release release/1.0…"]);
+        assert!(texts(&menu, &label("origin/release/1.0", RefKind::RemoteBranch, false)).iter().flatten().all(|text| !text.starts_with("Finish")));
+        assert!(texts(&menu, &label("topic", RefKind::LocalBranch, false)).iter().flatten().all(|text| !text.starts_with("Finish")));
     }
 
     #[test]

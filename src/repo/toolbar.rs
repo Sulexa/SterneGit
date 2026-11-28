@@ -36,6 +36,7 @@ const PULL_SPLIT: &str = "toolbar-pull-split";
 const OTHER_HALF_HOVER_OPACITY: f32 = 0.25;
 const FLOW_GROUP_AT: usize = 3;
 const FLOW_TOOLTIP: &str = "Start and finish feature, release and hotfix branches";
+const NO_FINISH: &str = "The checked-out branch has no finish";
 const GROUPS: [&[Operation]; 3] = [
     &[Operation::Pull, Operation::Push],
     &[Operation::Branch],
@@ -46,6 +47,7 @@ const GROUPS: [&[Operation]; 3] = [
 pub(crate) enum FlowAction {
     SetUp,
     Start,
+    Finish,
     Settings,
 }
 
@@ -104,6 +106,7 @@ pub(crate) struct RepoToolbar {
     on_pull_mode: Option<Handler<PullMode>>,
     on_find: Option<Handler<()>>,
     on_flow: Option<Handler<FlowAction>>,
+    flow_finish: Option<SharedString>,
     finding: bool,
 }
 
@@ -115,6 +118,7 @@ impl RepoToolbar {
             on_pull_mode: None,
             on_find: None,
             on_flow: None,
+            flow_finish: None,
             finding: false,
         }
     }
@@ -181,9 +185,15 @@ impl RepoToolbar {
         self
     }
 
+    pub(crate) fn flow_finish(mut self, finish: Option<SharedString>) -> Self {
+        self.flow_finish = finish;
+        self
+    }
+
     fn flow_button(&self, cx: &App) -> AnyElement {
         let set = self.state.flow_set;
         let on_flow = self.on_flow.clone();
+        let finish = self.flow_finish.clone();
         let muted = cx.theme().muted_foreground;
         Button::new("toolbar-flow")
             .ghost()
@@ -205,7 +215,7 @@ impl RepoToolbar {
                     ),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                flow_menu(menu, set, on_flow.clone())
+                flow_menu(menu, set, finish.clone(), on_flow.clone())
             })
             .into_any_element()
     }
@@ -318,8 +328,13 @@ fn separator(color: gpui_kit::Hsla) -> AnyElement {
         .into_any_element()
 }
 
-fn flow_menu(menu: PopupMenu, set: bool, on_flow: Option<Handler<FlowAction>>) -> PopupMenu {
-    let item = |label: &'static str, action: FlowAction| {
+fn flow_menu(
+    menu: PopupMenu,
+    set: bool,
+    finish: Option<SharedString>,
+    on_flow: Option<Handler<FlowAction>>,
+) -> PopupMenu {
+    let item = |label: SharedString, action: FlowAction| {
         let on_flow = on_flow.clone();
         PopupMenuItem::new(label).on_click(move |_, window, cx| {
             if let Some(on_flow) = &on_flow {
@@ -329,10 +344,14 @@ fn flow_menu(menu: PopupMenu, set: bool, on_flow: Option<Handler<FlowAction>>) -
     };
     match set {
         true => menu
-            .item(item("Start…", FlowAction::Start))
+            .item(item("Start…".into(), FlowAction::Start))
+            .item(match finish {
+                Some(finish) => item(finish, FlowAction::Finish),
+                None => PopupMenuItem::new(NO_FINISH).disabled(true),
+            })
             .separator()
-            .item(item("Flow settings…", FlowAction::Settings)),
-        false => menu.item(item("Set up flow…", FlowAction::SetUp)),
+            .item(item("Flow settings…".into(), FlowAction::Settings)),
+        false => menu.item(item("Set up flow…".into(), FlowAction::SetUp)),
     }
 }
 

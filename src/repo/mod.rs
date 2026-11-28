@@ -17,6 +17,7 @@ mod file_menu;
 mod file_tree;
 mod flow_dialog;
 mod flow_start_dialog;
+mod flow_finish_dialog;
 mod history_list;
 mod hunk_actions;
 mod long_lines;
@@ -138,6 +139,7 @@ use worktree_bar::worktree_bar;
 use worktree_dialog::open_worktree_dialog;
 use flow_dialog::open_flow_dialog;
 use flow_start_dialog::open_start_dialog;
+use flow_finish_dialog::open_finish_dialog;
 use worktree_menu::{WorktreeAction, WorktreeMenu, confirm_remove, open_lock_dialog};
 use worktrees_panel::open_worktrees_panel;
 
@@ -1804,6 +1806,7 @@ impl RepoView {
         )
         .pulls(offers)
         .flow_starts(flow_starts(repository.flow()))
+        .flow(repository.flow().cloned())
         .on_action(cx.listener(
             |this, (label, action): &(RefLabel, BranchAction), window, cx| {
                 this.act_on_branch(label.clone(), *action, window, cx)
@@ -1859,6 +1862,7 @@ impl RepoView {
             BranchAction::ShowPull(number) => self.select_pull(number, window, cx),
             BranchAction::CreatePull => self.create_pull(label, window, cx),
             BranchAction::StartFlow(kind) => open_start_dialog(repository, Some(kind), window, cx),
+            BranchAction::FinishFlow => open_finish_dialog(repository, label.name.to_string(), window, cx),
         }
     }
 
@@ -1914,6 +1918,13 @@ impl RepoView {
         )
     }
 
+    fn flow_finish_label(&self, cx: &App) -> Option<SharedString> {
+        let repository = self.repository.read(cx);
+        let head = repository.history()?.branch.clone()?;
+        let kind = repository.flow()?.finishes(&head)?;
+        Some(format!("Finish {} {head}…", kind.name.to_lowercase()).into())
+    }
+
     fn toolbar(&self, cx: &mut Context<Self>) -> RepoToolbar {
         RepoToolbar::new(ToolbarState::of(self.repository.read(cx)))
             .on_run(cx.listener(|this, operation: &Operation, window, cx| {
@@ -1923,10 +1934,17 @@ impl RepoView {
                 this.repository
                     .update(cx, |repository, cx| repository.choose_pull_mode(*mode, cx))
             }))
+            .flow_finish(self.flow_finish_label(cx))
             .on_flow(cx.listener(|this, action: &toolbar::FlowAction, window, cx| {
                 let repository = this.repository.clone();
                 match action {
                     toolbar::FlowAction::Start => open_start_dialog(repository, None, window, cx),
+                    toolbar::FlowAction::Finish => {
+                        let head = repository.read(cx).history().and_then(|history| history.branch.clone());
+                        if let Some(head) = head {
+                            open_finish_dialog(repository, head.to_string(), window, cx)
+                        }
+                    }
                     toolbar::FlowAction::SetUp | toolbar::FlowAction::Settings => {
                         open_flow_dialog(repository, window, cx)
                     }

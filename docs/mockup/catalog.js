@@ -691,7 +691,7 @@ const Catalog = (() => {
         },
         {
           name: 'FlowMenu',
-          code: 'repo::toolbar::flow_menu (Start and Finish planned)',
+          code: 'repo::toolbar::flow_menu',
           source: 'src/repo/toolbar.rs',
           about: 'Set up flow… alone when the repository has no flow; otherwise Start…, Finish for the checked-out flow branch, and Flow settings….',
           variants: [
@@ -721,8 +721,8 @@ const Catalog = (() => {
         },
         {
           name: 'FlowFinishDialog',
-          code: 'repo::flow::FlowFinishDialog (planned)',
-          source: 'src/repo/branch_menu.rs',
+          code: 'repo::flow_finish_dialog::open_finish_dialog (pull request choice planned)',
+          source: 'src/repo/flow_finish_dialog.rs',
           about: 'The steps of a finish: each merge with its mode, the tag, then Delete and Push; with a hosting account, Merge here or Open a pull request into the first target.',
           variants: [
             ['Feature', () => bigDialog(C.FlowFinishDialog({ branch: 'feature/blame', kind: 'Feature', targets: Sample.flowed.kinds[0].into }), 360, 640)],

@@ -1374,9 +1374,9 @@ const Screens = (() => {
     },
     {
       id: 'flow-menu',
-      title: 'Flow menu (planned)',
+      title: 'Flow menu',
       about: "With a flow, Flow ▾ offers Start…, Finish for the checked-out branch when it is a flow branch with a target, and Flow settings…. Here feature/login-page is checked out, so Finish feature feature/login-page… is offered; on develop, the item says the checked-out branch has no finish and is disabled.",
-      source: 'src/repo/mod.rs',
+      source: 'src/repo/toolbar.rs',
       render: () => flowScreen({ view: flowed.onFeature, flow: { open: true }, overlays: C.FlowMenu({ head: 'feature/login-page', kinds: flowed.kinds, ...flowMenuAt, hot: FlowTexts.finish('Feature', 'feature/login-page') }) }),
     },
     {
@@ -1405,7 +1405,7 @@ const Screens = (() => {
     },
     {
       id: 'flow-branch-menu-finish',
-      title: 'Right-click on a feature branch (planned)',
+      title: 'Right-click on a feature branch',
       about: 'A flow branch with a target offers Finish at the top of its BranchMenu, checked out or not: the finish checks out each target in turn.',
       source: 'src/repo/branch_menu.rs',
       render: () =>
@@ -1415,9 +1415,9 @@ const Screens = (() => {
     },
     {
       id: 'flow-finish-feature',
-      title: 'Finish a feature (planned)',
+      title: 'Finish a feature',
       about: "Finish lists its steps. A feature has one: merge into develop, with the kind's merge mode, which can be changed for this finish only. Delete feature/blame here and on origin, and Push develop, are ticked as they were last left for features. Uncommitted changes are set aside and brought back afterwards, as Merge does. When it is done, develop is checked out. No hosting account covers this remote, so there is no pull request choice.",
-      source: 'src/repo/branch_menu.rs',
+      source: 'src/repo/flow_finish_dialog.rs',
       render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'feature/blame', kind: 'Feature', targets: flowed.kinds[0].into }) }),
     },
     {
@@ -1436,9 +1436,9 @@ const Screens = (() => {
     },
     {
       id: 'flow-finish-hotfix',
-      title: 'Finish a hotfix while a release is open (planned)',
+      title: 'Finish a hotfix while a release is open',
       about: "A hotfix goes into main and is tagged, then into develop, unless one release branch is open: then its second merge goes into that release, which brings it to develop when it finishes. The step says so and Into develop instead switches it back.",
-      source: 'src/repo/branch_menu.rs',
+      source: 'src/repo/flow_finish_dialog.rs',
       render: () =>
         flowScreen({
           overlays: C.FlowFinishDialog({ branch: 'hotfix/0.2.1', kind: 'Hotfix', targets: hotfixTargets, tag: 'v0.2.1', message: 'Hotfix 0.2.1', note: FlowTexts.openRelease('release/0.3.0', 'develop') }),
@@ -1447,7 +1447,7 @@ const Screens = (() => {
     {
       id: 'flow-finish-conflict',
       title: 'Finish stopped on a conflict (planned)',
-      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
+      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. Until this is built, a finish that stops says so in a notification that lists the steps left to do by hand. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
       source: 'src/repo/operation.rs',
       render: () => flowScreen({ operation: flowed.finishing, conflicts: rebaseChanges.conflicted.length }),
     },

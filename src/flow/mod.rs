@@ -1,3 +1,7 @@
+mod finish;
+
+pub(crate) use finish::{Finish, Step};
+
 use crate::git::MergeMode;
 
 pub(crate) const MAIN_KEY: &str = "gitflow.branch.master";
@@ -101,6 +105,8 @@ pub(crate) struct Kind {
     pub(crate) into: Vec<Target>,
     pub(crate) tag: bool,
     pub(crate) open_first: Option<String>,
+    pub(crate) delete: bool,
+    pub(crate) push: bool,
 }
 
 impl Kind {
@@ -123,6 +129,8 @@ impl Kind {
             into: Vec::new(),
             tag: false,
             open_first: None,
+            delete: true,
+            push: true,
         }
     }
 
@@ -152,6 +160,12 @@ impl Kind {
         if self.open_first != like.open_first {
             entries.push((key("openFirst"), self.open_first.clone().unwrap_or_default()));
         }
+        if self.delete != like.delete {
+            entries.push((key("delete"), self.delete.to_string()));
+        }
+        if self.push != like.push {
+            entries.push((key("push"), self.push.to_string()));
+        }
         entries
     }
 }
@@ -167,6 +181,8 @@ fn preset_kind(id: &str) -> Option<Kind> {
         into,
         tag,
         open_first: open_first.map(str::to_owned),
+        delete: true,
+        push: true,
     };
     Some(match id {
         "feature" => kind("Feature", Place::Develop, vec![Target::merge_commit(Place::Develop)], false, None),
@@ -251,6 +267,8 @@ impl Flow {
                 }
                 "tag" => kind.tag = saved.trim().eq_ignore_ascii_case("true"),
                 "openfirst" => kind.open_first = Some(saved.trim().to_owned()).filter(|id| !id.is_empty()),
+                "delete" => kind.delete = !saved.trim().eq_ignore_ascii_case("false"),
+                "push" => kind.push = !saved.trim().eq_ignore_ascii_case("false"),
                 _ => {}
             }
         }
@@ -279,8 +297,56 @@ impl Flow {
         entries
     }
 
+    pub(crate) fn kind_of(&self, branch: &str) -> Option<usize> {
+        (0..self.kinds.len())
+            .filter(|&ix| {
+                let prefix = &self.kinds[ix].prefix;
+                branch.len() > prefix.len() && branch.starts_with(prefix.as_str())
+            })
+            .max_by_key(|&ix| self.kinds[ix].prefix.len())
+    }
+
+    pub(crate) fn finishes(&self, branch: &str) -> Option<&Kind> {
+        self.kind_of(branch)
+            .map(|ix| &self.kinds[ix])
+            .filter(|kind| !kind.into.is_empty())
+    }
+
+    pub(crate) fn tag_for(&self, kind: &Kind, branch: &str) -> Option<(String, String)> {
+        let suffix = branch.strip_prefix(kind.prefix.as_str())?;
+        kind.tag
+            .then(|| (format!("{}{suffix}", self.tag_prefix), format!("{} {suffix}", kind.name)))
+    }
+
+    pub(crate) fn targets(&self, kind: &Kind, branches: &[&str]) -> Vec<(String, MergeMode, Option<String>)> {
+        let open = kind.open_first.as_ref().and_then(|id| {
+            let other = self.kinds.iter().find(|other| &other.id == id)?;
+            let mut open = branches
+                .iter()
+                .filter(|branch| branch.len() > other.prefix.len() && branch.starts_with(other.prefix.as_str()));
+            match (open.next(), open.next()) {
+                (Some(only), None) => Some((*only).to_owned()),
+                _ => None,
+            }
+        });
+        kind.into
+            .iter()
+            .filter_map(|target| {
+                let branch = self.branch_at(&target.place)?;
+                Some(match (&target.place, &open) {
+                    (Place::Develop, Some(release)) => (release.clone(), target.mode, Some(branch)),
+                    _ => (branch, target.mode, None),
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn base(&self, kind: &Kind) -> Option<String> {
-        match &kind.from {
+        self.branch_at(&kind.from)
+    }
+
+    fn branch_at(&self, place: &Place) -> Option<String> {
+        match place {
             Place::Main => Some(self.main.clone()),
             Place::Develop => Some(self.develop.clone()),
             Place::Tag => None,
@@ -382,6 +448,51 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_branch_belongs_to_the_kind_with_the_longest_matching_prefix() {
+        let mut flow = Flow::preset(None);
+        flow.kinds.push(Kind::custom("ui".to_owned(), "UI".to_owned(), "feature/ui/".to_owned()));
+        assert_eq!(flow.kind_of("feature/login"), Some(0));
+        assert_eq!(flow.kind_of("feature/ui/menu"), Some(3));
+        assert_eq!(flow.kind_of("feature/"), None);
+        assert_eq!(flow.kind_of("main"), None);
+        assert!(flow.finishes("feature/ui/menu").is_none());
+        assert_eq!(flow.finishes("hotfix/1.0.1").map(|kind| kind.id.as_str()), Some("hotfix"));
+    }
+
+    #[test]
+    fn a_release_is_tagged_with_the_prefix_and_its_suffix() {
+        let flow = Flow::preset(None);
+        assert_eq!(
+            flow.tag_for(&flow.kinds[1], "release/1.4.0"),
+            Some(("v1.4.0".to_owned(), "Release 1.4.0".to_owned()))
+        );
+        assert_eq!(flow.tag_for(&flow.kinds[0], "feature/x"), None);
+    }
+
+    #[test]
+    fn a_hotfix_goes_into_the_one_open_release_instead_of_develop() {
+        let flow = Flow::preset(Some("main"));
+        let hotfix = &flow.kinds[2];
+        let into = |branches: &[&str]| -> Vec<(String, Option<String>)> {
+            flow.targets(hotfix, branches).into_iter().map(|(branch, _, instead)| (branch, instead)).collect()
+        };
+        assert_eq!(into(&["main", "develop"]), [("main".to_owned(), None), ("develop".to_owned(), None)]);
+        assert_eq!(
+            into(&["main", "develop", "release/2.0"]),
+            [("main".to_owned(), None), ("release/2.0".to_owned(), Some("develop".to_owned()))]
+        );
+        assert_eq!(into(&["release/2.0", "release/2.1"])[1], ("develop".to_owned(), None));
+    }
+
+    #[test]
+    fn the_last_delete_and_push_choices_are_kept_per_kind() {
+        let mut flow = Flow::preset(None);
+        flow.kinds[0].push = false;
+        flow.kinds[1].delete = false;
+        assert_eq!(Flow::from_config(&flow.entries()), Some(flow));
     }
 
     #[test]
