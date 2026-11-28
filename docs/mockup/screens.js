@@ -1446,10 +1446,29 @@ const Screens = (() => {
     },
     {
       id: 'flow-finish-conflict',
-      title: 'Finish stopped on a conflict (planned)',
-      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. Until this is built, a finish that stops says so in a notification that lists the steps left to do by hand. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
-      source: 'src/repo/operation.rs',
+      title: 'Finish stopped on a conflict',
+      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. A notification says the same and names the steps left. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
+      source: 'src/repo/operation_bar.rs',
       render: () => flowScreen({ operation: flowed.finishing, conflicts: rebaseChanges.conflicted.length }),
+    },
+    {
+      id: 'flow-finish-left',
+      title: 'A stopped finish with no merge underway',
+      about: "When a finish's plan is saved but no merge waits, because the merge was aborted or committed in a terminal or SterneGit was closed, a bar under the header names the finish and the steps left, the stopped merge first. Finish the rest runs them from that merge: a merge already committed by hand is up to date and passes. Drop it forgets the plan, keeps what was done and brings back the changes set aside.",
+      source: 'src/repo/operation_bar.rs',
+      render: () =>
+        C.SterneGit({
+          topBar: C.TopBar({ repository: history.name, head: 'release/0.3.0' }),
+          tabStrip: tabStrip(),
+          body: C.RepoView({
+            toolbar: C.RepoToolbar({ flow: { open: false } }),
+            operation: C.FinishLeftBar({ branch: 'hotfix/0.2.1', left: ['merge hotfix/0.2.1 into release/0.3.0', 'push main, release/0.3.0, v0.2.1', 'delete hotfix/0.2.1'] }),
+            left: C.RefsList({ refs: flowed.history.refs, selectedRow: null, collapsed: [] }),
+            middle: C.HistoryList({ history: flowed.history, selectedRow: null }),
+            right: C.Hint({ message: Texts.selectCommit }),
+            status: C.RepoStatusBar({ summary: historySummary(flowed.history) }),
+          }),
+        }),
     },
     {
       id: 'flow-pull-merged',

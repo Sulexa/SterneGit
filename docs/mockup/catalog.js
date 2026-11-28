@@ -520,6 +520,13 @@ const Catalog = (() => {
           ],
         },
         {
+          name: 'FinishLeftBar',
+          code: 'repo::operation_bar::FinishLeftBar',
+          source: 'src/repo/operation_bar.rs',
+          about: 'Shown in place of the OperationBar when a finish was saved but no merge waits: the steps left, Drop it and Finish the rest.',
+          variants: [['Hotfix left half done', () => C.FinishLeftBar({ branch: 'hotfix/0.2.1', left: ['merge hotfix/0.2.1 into release/0.3.0', 'delete hotfix/0.2.1'] }), { w: 940 }]],
+        },
+        {
           name: 'OperationBar',
           code: 'repo::operation_bar::OperationBar',
           source: 'src/repo/operation_bar.rs',

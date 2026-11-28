@@ -3955,6 +3955,20 @@ const C = {
     return dialogShell({ name: 'FlowFinishDialog', title: FlowTexts.finishTitle(kind, branch), description: FlowTexts.finishAbout(branch), body, buttons, size: 'wider' });
   },
 
+  FinishLeftBar({ branch, left }) {
+    const drop = C.Button({ label: 'Drop it', icon: 'undo-2', size: 'sm', variant: 'ghost', tooltip: 'Forget the steps left and bring back the changes set aside' });
+    const rest = C.Button({ label: 'Finish the rest', size: 'sm', variant: 'primary', tooltip: 'Run the steps left, from where the finish stopped' });
+    return (
+      `<div data-c="FinishLeftBar" class="operation-bar stuck">` +
+      icon('triangle-alert', 'md', 'var(--yellow)') +
+      `<span class="semibold none">${esc(`The finish of ${branch} stopped`)}</span>` +
+      `<div class="h step sm"><span class="muted ellipsis">${esc(`Left to do: ${left.join(', ')}`)}</span></div>` +
+      drop +
+      rest +
+      `</div>`
+    );
+  },
+
   BranchDialog({ head, from, value = '', problem }) {
     const field = C.Input({ value, placeholder: Texts.branchPlaceholder, focused: true });
     const hint = problem ? `<div class="xs problem">${esc(problem)}</div>` : '';

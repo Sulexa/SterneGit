@@ -520,7 +520,7 @@ pub(crate) fn flow_not_finished(branch: &str) -> SharedString {
     format!("Couldn't finish {branch}").into()
 }
 
-fn flow_step(step: &crate::flow::Step, branch: &str) -> String {
+pub(crate) fn flow_step(step: &crate::flow::Step, branch: &str) -> String {
     use crate::flow::Step;
     match step {
         Step::Merge { into, .. } => format!("merge {branch} into {into}"),
@@ -540,9 +540,10 @@ pub(crate) fn flow_finished(finish: &crate::flow::Finish, finished: crate::git::
     match finished {
         Finished::Stopped { into, left, set_aside } => {
             let left: Vec<String> = left.iter().map(|step| flow_step(step, branch)).collect();
-            let mut message = format!("Merging {branch} into {into} stopped on a conflict. Resolve the conflicted files and commit the merge.");
-            if !left.is_empty() {
-                message.push_str(&format!(" Still to do by hand: {}.", left.join(", ")));
+            let mut message = format!("Merging {branch} into {into} stopped on a conflict. Resolve the conflicted files, then Commit merge");
+            match left.is_empty() {
+                true => message.push('.'),
+                false => message.push_str(&format!(" carries on with: {}.", left.join(", "))),
             }
             if set_aside {
                 message.push_str(" Your uncommitted changes wait in the stash.");
@@ -572,6 +573,39 @@ pub(crate) fn flow_finished(finish: &crate::flow::Finish, finished: crate::git::
             switched(summary.into(), last, carried)
         }
     }
+}
+
+pub(crate) fn flow_not_dropped(branch: &str) -> SharedString {
+    format!("Couldn't drop the finish of {branch}").into()
+}
+
+fn flow_kept(steps: &[crate::flow::Step], branch: &str) -> String {
+    let kept: Vec<String> = steps.iter().map(|step| flow_step(step, branch)).collect();
+    match kept.is_empty() {
+        true => String::new(),
+        false => format!(" Done before it stopped, and kept: {}.", kept.join(", ")),
+    }
+}
+
+pub(crate) fn flow_dropped(plan: &crate::flow::FinishPlan, carried: Carried) -> Outcome {
+    let branch = &plan.finish.branch;
+    let kept = flow_kept(&plan.done(), branch);
+    put_back(format!("Dropped the rest of the finish of {branch}.{kept}").into(), branch, carried)
+}
+
+pub(crate) fn flow_aborted(plan: &crate::flow::FinishPlan, aborted: Carried, set_aside: Carried) -> Outcome {
+    let branch = &plan.finish.branch;
+    let stopped = match plan.left().into_iter().next() {
+        Some(crate::flow::Step::Merge { into, .. }) => into,
+        _ => String::new(),
+    };
+    let kept = flow_kept(&plan.done(), branch);
+    let message = format!("Aborted the merge into {stopped} and stopped the finish of {branch}.{kept}");
+    let carried = match aborted {
+        Carried::Along => set_aside,
+        other => other,
+    };
+    put_back(message.into(), branch, carried)
 }
 
 pub(crate) fn flow_saved() -> SharedString {

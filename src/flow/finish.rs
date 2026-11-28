@@ -1,3 +1,6 @@
+use serde::{Deserialize, Serialize};
+
+use super::{read_mode, saved_mode};
 use crate::git::MergeMode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -9,6 +12,74 @@ pub(crate) struct Finish {
     pub(crate) delete: bool,
     pub(crate) push: bool,
     pub(crate) remote: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FinishPlan {
+    pub(crate) finish: Finish,
+    pub(crate) next: usize,
+    pub(crate) set_aside: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedPlan {
+    branch: String,
+    kind: String,
+    merges: Vec<(String, String)>,
+    tag: Option<(String, String)>,
+    delete: bool,
+    push: bool,
+    remote: Option<String>,
+    next: usize,
+    set_aside: bool,
+}
+
+impl FinishPlan {
+    pub(crate) fn saved(&self) -> String {
+        let finish = &self.finish;
+        let saved = SavedPlan {
+            branch: finish.branch.clone(),
+            kind: finish.kind.clone(),
+            merges: finish.merges.iter().map(|(into, mode)| (into.clone(), saved_mode(*mode).to_owned())).collect(),
+            tag: finish.tag.clone(),
+            delete: finish.delete,
+            push: finish.push,
+            remote: finish.remote.clone(),
+            next: self.next,
+            set_aside: self.set_aside,
+        };
+        serde_json::to_string_pretty(&saved).unwrap_or_default()
+    }
+
+    pub(crate) fn read(saved: &str) -> Option<Self> {
+        let saved: SavedPlan = serde_json::from_str(saved).ok()?;
+        let merges = saved
+            .merges
+            .into_iter()
+            .map(|(into, mode)| Some((into, read_mode(&mode)?)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            finish: Finish {
+                branch: saved.branch,
+                kind: saved.kind,
+                merges,
+                tag: saved.tag,
+                delete: saved.delete,
+                push: saved.push,
+                remote: saved.remote,
+            },
+            next: saved.next,
+            set_aside: saved.set_aside,
+        })
+    }
+
+    pub(crate) fn left(&self) -> Vec<Step> {
+        self.finish.steps().into_iter().skip(self.next).collect()
+    }
+
+    pub(crate) fn done(&self) -> Vec<Step> {
+        self.finish.steps().into_iter().take(self.next).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,7 +127,7 @@ impl Finish {
 
 #[cfg(test)]
 mod tests {
-    use super::{Finish, Step};
+    use super::{Finish, FinishPlan, Step};
     use crate::git::MergeMode;
 
     fn release() -> Finish {
@@ -87,6 +158,19 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["merge into main", "tag v1.0", "merge into develop", "push main develop v1.0", "delete"]);
+    }
+
+    #[test]
+    fn a_saved_plan_reads_back_the_same() {
+        let plan = FinishPlan {
+            finish: release(),
+            next: 3,
+            set_aside: true,
+        };
+        assert_eq!(FinishPlan::read(&plan.saved()), Some(plan.clone()));
+        assert_eq!(plan.left().len(), 2);
+        assert_eq!(plan.done().len(), 3);
+        assert_eq!(FinishPlan::read("{ not json"), None);
     }
 
     #[test]

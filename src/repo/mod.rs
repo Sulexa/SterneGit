@@ -1909,12 +1909,43 @@ impl RepoView {
         let conflicts = repository
             .changes()
             .map_or(0, |changes| changes.conflicted.len());
+        let flow = repository.finish_plan().map(|plan| {
+            SharedString::from(format!(
+                "Finishing {}, step {} of {}",
+                plan.finish.branch,
+                plan.next + 1,
+                plan.finish.steps().len()
+            ))
+        });
         Some(
             OperationBar::new(underway, conflicts)
+                .flow(flow)
                 .finishing(repository.finishing(), repository.is_writing())
                 .on_finish(cx.listener(|this, finish: &Finish, _, cx| {
                     this.finish_underway(*finish, cx)
                 })),
+        )
+    }
+
+    fn finish_left_bar(&self, cx: &mut Context<Self>) -> Option<operation_bar::FinishLeftBar> {
+        let repository = self.repository.read(cx);
+        if repository.underway().is_some() {
+            return None;
+        }
+        let plan = repository.finish_plan()?;
+        let branch = &plan.finish.branch;
+        let left: Vec<String> = plan.left().iter().map(|step| operation::flow_step(step, branch)).collect();
+        let title = format!("The finish of {branch} stopped");
+        let left = format!("Left to do: {}", left.join(", "));
+        Some(
+            operation_bar::FinishLeftBar::new(title, left, repository.is_writing()).on_choose(cx.listener(
+                |this, choice: &operation_bar::FinishLeft, _, cx| {
+                    this.repository.update(cx, |repository, cx| match choice {
+                        operation_bar::FinishLeft::Rest => repository.finish_the_rest(cx),
+                        operation_bar::FinishLeft::Drop => repository.drop_finish(cx),
+                    })
+                },
+            )),
         )
     }
 
@@ -2259,6 +2290,7 @@ impl Render for RepoView {
             .child(self.toolbar(cx))
             .children(self.account_choice(cx))
             .children(self.operation_bar(cx))
+            .children(self.finish_left_bar(cx))
             .child(div().fill_height().child(self.render_body(window, cx)))
             .child(status_bar)
     }

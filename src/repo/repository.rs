@@ -67,6 +67,7 @@ struct Opened {
     pull_mode: PullMode,
     has_stash: bool,
     flow: Option<Flow>,
+    finish_plan: Option<crate::flow::FinishPlan>,
 }
 
 impl Opened {
@@ -82,6 +83,7 @@ impl Opened {
         let pull_mode = repo.pull_mode();
         let has_stash = repo.has_stash();
         let flow = repo.flow().ok().flatten();
+        let finish_plan = repo.pending_finish();
         Ok(Self {
             repo,
             history,
@@ -89,6 +91,7 @@ impl Opened {
             pull_mode,
             has_stash,
             flow,
+            finish_plan,
         })
     }
 }
@@ -255,6 +258,44 @@ impl Repository {
 
     pub(crate) fn flow(&self) -> Option<&Flow> {
         self.opened.value()?.flow.as_ref()
+    }
+
+    pub(crate) fn finish_plan(&self) -> Option<&crate::flow::FinishPlan> {
+        self.opened.value()?.finish_plan.as_ref()
+    }
+
+    pub(crate) fn finish_the_rest(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.finish_plan().cloned() else {
+            return;
+        };
+        self.write_and_report(
+            None,
+            operation::flow_not_finished(&plan.finish.branch),
+            move |repo| {
+                Ok(match repo.finish_the_rest(false)? {
+                    Some((plan, finished)) => operation::flow_finished(&plan.finish, finished),
+                    None => Outcome::Quiet,
+                })
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn drop_finish(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.finish_plan().cloned() else {
+            return;
+        };
+        self.write_and_report(
+            None,
+            operation::flow_not_dropped(&plan.finish.branch),
+            move |repo| {
+                Ok(match repo.drop_finish()? {
+                    Some((plan, carried)) => operation::flow_dropped(&plan, carried),
+                    None => Outcome::Quiet,
+                })
+            },
+            cx,
+        );
     }
 
     pub(crate) fn set_up_flow(&mut self, flow: Flow, cx: &mut Context<Self>) {
@@ -1097,12 +1138,23 @@ impl Repository {
             None,
             operation::finish_failed(&underway, finish),
             move |repo| match finish {
-                Finish::Continue => repo
-                    .continue_underway()
-                    .map(|continued| operation::continued(&underway, continued)),
-                Finish::Abort => repo
-                    .abort_underway()
-                    .map(|carried| operation::aborted(&underway, carried)),
+                Finish::Continue => {
+                    let continued = repo.continue_underway()?;
+                    if continued == git::Continued::StoppedAgain {
+                        return Ok(operation::continued(&underway, continued));
+                    }
+                    Ok(match repo.finish_the_rest(true)? {
+                        Some((plan, finished)) => operation::flow_finished(&plan.finish, finished),
+                        None => operation::continued(&underway, continued),
+                    })
+                }
+                Finish::Abort => {
+                    let carried = repo.abort_underway()?;
+                    Ok(match repo.drop_finish()? {
+                        Some((plan, set_aside)) => operation::flow_aborted(&plan, carried, set_aside),
+                        None => operation::aborted(&underway, carried),
+                    })
+                }
             },
             cx,
         );

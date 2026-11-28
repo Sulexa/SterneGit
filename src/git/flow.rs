@@ -5,9 +5,10 @@ use super::{
     command::{Exit, run, run_text},
     remote::head_commit,
 };
-use crate::flow::{Finish, Flow, OWN_SECTION, Step, config_lines, own_sections};
+use crate::flow::{Finish, FinishPlan, Flow, OWN_SECTION, Step, config_lines, own_sections};
 
 const FLOW_KEYS: &str = "^(gitflow|sternegit-flow)\\.";
+const FINISH_PLAN: &str = "sternegit-flow-finish.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SetUp {
@@ -25,10 +26,56 @@ impl Repo {
     pub(crate) fn finish_flow_branch(&self, finish: &Finish) -> Result<Finished> {
         self.remember_finish_choices(finish)?;
         let set_aside = self.set_aside_until_done()?;
+        self.run_finish(FinishPlan {
+            finish: finish.clone(),
+            next: 0,
+            set_aside,
+        })
+    }
+
+    pub(crate) fn pending_finish(&self) -> Option<FinishPlan> {
+        let saved = std::fs::read_to_string(self.local().git_dir().join(FINISH_PLAN)).ok()?;
+        FinishPlan::read(&saved)
+    }
+
+    pub(crate) fn finish_the_rest(&self, merge_committed: bool) -> Result<Option<(FinishPlan, Finished)>> {
+        let Some(mut plan) = self.pending_finish() else {
+            return Ok(None);
+        };
+        if self.underway().is_some() {
+            return Ok(None);
+        }
+        if merge_committed {
+            plan.next += 1;
+        }
+        Ok(Some((plan.clone(), self.run_finish(plan)?)))
+    }
+
+    pub(crate) fn drop_finish(&self) -> Result<Option<(FinishPlan, Carried)>> {
+        let Some(plan) = self.pending_finish() else {
+            return Ok(None);
+        };
+        std::fs::remove_file(self.local().git_dir().join(FINISH_PLAN))?;
+        let carried = match plan.set_aside {
+            true => self.bring_back_set_aside()?,
+            false => Carried::Along,
+        };
+        Ok(Some((plan, carried)))
+    }
+
+    fn save_finish(&self, plan: &FinishPlan) -> Result<()> {
+        Ok(std::fs::write(self.local().git_dir().join(FINISH_PLAN), plan.saved())?)
+    }
+
+    fn run_finish(&self, mut plan: FinishPlan) -> Result<Finished> {
+        let finish = plan.finish.clone();
+        let set_aside = plan.set_aside;
         let mut unpushed = Vec::new();
         let mut kept_there = false;
         let steps = finish.steps();
-        for (ix, step) in steps.iter().enumerate() {
+        for (ix, step) in steps.iter().enumerate().skip(plan.next) {
+            plan.next = ix;
+            self.save_finish(&plan)?;
             match step {
                 Step::Merge { into, mode } => {
                     self.check_out(into)?;
@@ -69,6 +116,7 @@ impl Repo {
                 }
             }
         }
+        std::fs::remove_file(self.local().git_dir().join(FINISH_PLAN))?;
         let carried = match set_aside {
             true => self.bring_back_set_aside()?,
             false => Carried::Along,
@@ -250,6 +298,77 @@ mod tests {
         assert_eq!(into, "develop");
         assert_eq!(left.len(), 1);
         assert_eq!(scratch.git(&["rev-parse", "v1.0.1^{commit}"])?, scratch.git(&["rev-parse", "main"])?);
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_ok());
+        Ok(())
+    }
+
+    fn stopped_hotfix(label: &str) -> Result<ScratchRepo> {
+        let scratch = with_develop(label)?;
+        scratch.git(&["switch", "--quiet", "--create=hotfix/1.0.1", "main"])?;
+        scratch.write("a.txt", "fix\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "fix"])?;
+        scratch.git(&["switch", "--quiet", "develop"])?;
+        scratch.write("a.txt", "other\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "other"])?;
+        scratch.write("loose.txt", "mine\n")?;
+        let finished = scratch
+            .open()?
+            .0
+            .finish_flow_branch(&finish("hotfix/1.0.1", "hotfix", &["main", "develop"], Some("v1.0.1")))?;
+        assert!(matches!(finished, Finished::Stopped { set_aside: true, .. }), "{finished:?}");
+        Ok(scratch)
+    }
+
+    #[test]
+    fn a_stopped_finish_is_saved_and_runs_the_rest_once_the_merge_is_committed() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-resume")?;
+        let repo = scratch.open()?.0;
+        let plan = repo.pending_finish().expect("a saved plan");
+        assert_eq!((plan.next, plan.done().len(), plan.left().len()), (2, 2, 2));
+        assert_eq!(repo.finish_the_rest(true)?, None);
+        scratch.write("a.txt", "fix and other\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        scratch.git(&["commit", "--quiet", "--no-edit"])?;
+        let (_, finished) = scratch.open()?.0.finish_the_rest(true)?.expect("the rest ran");
+        assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_err());
+        assert_eq!(scratch.open()?.0.pending_finish(), None);
+        assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_aborted_outside_runs_again_when_the_rest_is_finished() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-aborted-outside")?;
+        scratch.git(&["merge", "--abort"])?;
+        let finished = scratch.open()?.0.finish_the_rest(false)?.expect("the rest ran").1;
+        assert!(matches!(finished, Finished::Stopped { .. }), "{finished:?}");
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_merge_committed_outside_counts_as_done_when_the_rest_is_finished() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-committed-outside")?;
+        let fix = scratch.git(&["rev-parse", "hotfix/1.0.1"])?;
+        scratch.write("a.txt", "fix and other\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        scratch.git(&["commit", "--quiet", "--no-edit"])?;
+        let finished = scratch.open()?.0.finish_the_rest(false)?.expect("the rest ran").1;
+        assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
+        scratch.git(&["merge-base", "--is-ancestor", fix.trim(), "develop"])?;
+        assert_eq!(scratch.git(&["log", "-1", "--format=%P", "develop"])?.split_whitespace().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_a_stopped_finish_brings_the_changes_back_and_forgets_it() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-drop")?;
+        scratch.git(&["merge", "--abort"])?;
+        let (plan, _) = scratch.open()?.0.drop_finish()?.expect("a plan to drop");
+        assert_eq!(plan.finish.branch, "hotfix/1.0.1");
+        assert_eq!(scratch.open()?.0.pending_finish(), None);
+        assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
         assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_ok());
         Ok(())
     }

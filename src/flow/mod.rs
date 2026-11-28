@@ -1,6 +1,6 @@
 mod finish;
 
-pub(crate) use finish::{Finish, Step};
+pub(crate) use finish::{Finish, FinishPlan, Step};
 
 use crate::git::MergeMode;
 
@@ -79,7 +79,7 @@ impl Target {
     }
 }
 
-fn saved_mode(mode: MergeMode) -> &'static str {
+pub(super) fn saved_mode(mode: MergeMode) -> &'static str {
     match mode {
         MergeMode::FastForwardIfPossible => "ff",
         MergeMode::MergeCommit => SAVED_MERGE_COMMIT,
@@ -89,7 +89,7 @@ fn saved_mode(mode: MergeMode) -> &'static str {
     }
 }
 
-fn read_mode(saved: &str) -> Option<MergeMode> {
+pub(super) fn read_mode(saved: &str) -> Option<MergeMode> {
     MergeMode::KEEPING_COMMITS
         .into_iter()
         .chain(MergeMode::MAKING_COMMITS)

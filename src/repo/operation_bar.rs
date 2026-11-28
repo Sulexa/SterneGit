@@ -126,6 +126,7 @@ pub(crate) struct OperationBar {
     conflicts: usize,
     finishing: Option<Finish>,
     writing: bool,
+    flow: Option<SharedString>,
     on_finish: Option<Handler<Finish>>,
 }
 
@@ -136,8 +137,14 @@ impl OperationBar {
             conflicts,
             finishing: None,
             writing: false,
+            flow: None,
             on_finish: None,
         }
+    }
+
+    pub(crate) fn flow(mut self, flow: Option<SharedString>) -> Self {
+        self.flow = flow;
+        self
     }
 
     pub(crate) fn finishing(mut self, finishing: Option<Finish>, writing: bool) -> Self {
@@ -236,10 +243,81 @@ impl RenderOnce for OperationBar {
                 .text_color(tint),
             )
             .child(div().flex_none().font_semibold().child(wording.title))
+            .children(self.flow.map(|flow| div().flex_none().child(flow)))
             .child(h_flex().flex_1().min_w_0().children(step))
             .child(div().flex_none().xs_text().child(state))
             .child(abort)
             .child(finish)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FinishLeft {
+    Rest,
+    Drop,
+}
+
+#[derive(IntoElement)]
+pub(crate) struct FinishLeftBar {
+    title: SharedString,
+    left: SharedString,
+    writing: bool,
+    on_choose: Option<Handler<FinishLeft>>,
+}
+
+impl FinishLeftBar {
+    pub(crate) fn new(title: impl Into<SharedString>, left: impl Into<SharedString>, writing: bool) -> Self {
+        Self {
+            title: title.into(),
+            left: left.into(),
+            writing,
+            on_choose: None,
+        }
+    }
+
+    pub(crate) fn on_choose(mut self, callback: impl Fn(&FinishLeft, &mut Window, &mut App) + 'static) -> Self {
+        self.on_choose = Some(handler(callback));
+        self
+    }
+
+    fn button(&self, choice: FinishLeft) -> Button {
+        let on_choose = self.on_choose.clone();
+        let (id, label, tooltip) = match choice {
+            FinishLeft::Rest => ("finish-the-rest", "Finish the rest", "Run the steps left, from where the finish stopped"),
+            FinishLeft::Drop => ("drop-the-finish", "Drop it", "Forget the steps left and bring back the changes set aside"),
+        };
+        Button::new(id)
+            .small()
+            .label(label)
+            .tooltip(tooltip)
+            .disabled(self.writing)
+            .when_some(on_choose, |button, on_choose| {
+                button.on_click(move |_, window, cx| on_choose(&choice, window, cx))
+            })
+    }
+}
+
+impl RenderOnce for FinishLeftBar {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let tint = theme.yellow;
+        let muted = theme.muted_foreground;
+        let drop = self.button(FinishLeft::Drop).ghost().icon(IconName::Undo2);
+        let rest = self.button(FinishLeft::Rest).primary();
+        h_flex()
+            .flex_none()
+            .h(px(HEIGHT))
+            .px_3()
+            .gap(px(10.))
+            .sm_text()
+            .bg(tint.opacity(TINT))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(Icon::new(IconName::TriangleAlert).text_color(tint))
+            .child(div().flex_none().font_semibold().child(self.title))
+            .child(div().flex_1().min_w_0().ellipsis().text_color(muted).child(self.left))
+            .child(drop)
+            .child(rest)
     }
 }
 
