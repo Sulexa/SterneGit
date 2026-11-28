@@ -8,6 +8,7 @@ mod context;
 mod credential;
 mod facts;
 mod file_history;
+mod flow;
 mod graph;
 mod grep;
 mod history;
@@ -57,6 +58,7 @@ pub(crate) use commit::{CommitMode, commit_message};
 pub(crate) use credential::{CredentialAnswer, CredentialRequest};
 pub(crate) use facts::DifftoolTarget;
 pub(crate) use file_history::{FileCommit, LineCounts};
+pub(crate) use flow::SetUp;
 pub(crate) use graph::{Edge, Row};
 #[cfg(test)]
 pub(crate) use history::fixtures;

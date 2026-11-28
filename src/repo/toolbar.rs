@@ -34,11 +34,19 @@ const SEPARATOR_HEIGHT: f32 = 24.;
 const PULL_MENU_WIDTH: f32 = 280.;
 const PULL_SPLIT: &str = "toolbar-pull-split";
 const OTHER_HALF_HOVER_OPACITY: f32 = 0.25;
+const FLOW_GROUP_AT: usize = 3;
+const FLOW_TOOLTIP: &str = "Start and finish feature, release and hotfix branches";
 const GROUPS: [&[Operation]; 3] = [
     &[Operation::Pull, Operation::Push],
     &[Operation::Branch],
     &[Operation::Stash, Operation::Pop],
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FlowAction {
+    SetUp,
+    Settings,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ToolbarState {
@@ -51,6 +59,7 @@ pub(crate) struct ToolbarState {
     has_stash: bool,
     underway: bool,
     pull_mode: PullMode,
+    flow_set: bool,
 }
 
 impl ToolbarState {
@@ -66,6 +75,7 @@ impl ToolbarState {
             has_stash: repository.has_stash(),
             underway: repository.underway().is_some(),
             pull_mode: repository.pull_mode(),
+            flow_set: repository.flow().is_some(),
         }
     }
 
@@ -92,6 +102,7 @@ pub(crate) struct RepoToolbar {
     on_run: Option<Handler<Operation>>,
     on_pull_mode: Option<Handler<PullMode>>,
     on_find: Option<Handler<()>>,
+    on_flow: Option<Handler<FlowAction>>,
     finding: bool,
 }
 
@@ -102,6 +113,7 @@ impl RepoToolbar {
             on_run: None,
             on_pull_mode: None,
             on_find: None,
+            on_flow: None,
             finding: false,
         }
     }
@@ -158,6 +170,43 @@ impl RepoToolbar {
     ) -> Self {
         self.on_pull_mode = Some(handler(callback));
         self
+    }
+
+    pub(crate) fn on_flow(
+        mut self,
+        callback: impl Fn(&FlowAction, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_flow = Some(handler(callback));
+        self
+    }
+
+    fn flow_button(&self, cx: &App) -> AnyElement {
+        let set = self.state.flow_set;
+        let on_flow = self.on_flow.clone();
+        let muted = cx.theme().muted_foreground;
+        Button::new("toolbar-flow")
+            .ghost()
+            .h(px(BUTTON_HEIGHT))
+            .min_w(px(BUTTON_MIN_WIDTH))
+            .px_2()
+            .tooltip(FLOW_TOOLTIP)
+            .disabled(!self.state.open || self.state.busy)
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_0p5()
+                    .child(Icon::new(IconName::GitMerge))
+                    .child(
+                        h_flex()
+                            .gap_0p5()
+                            .child(div().xs_text().child("Flow"))
+                            .child(Icon::new(IconName::ChevronDown).xsmall().text_color(muted)),
+                    ),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                flow_menu(menu, set, on_flow.clone())
+            })
+            .into_any_element()
     }
 
     fn control(&self, operation: Operation, cx: &App) -> AnyElement {
@@ -236,16 +285,14 @@ impl RenderOnce for RepoToolbar {
         let mut items = Vec::with_capacity(GROUPS.len() * 2);
         for (ix, group) in GROUPS.into_iter().enumerate() {
             if ix > 0 {
-                items.push(
-                    div()
-                        .w(px(1.))
-                        .h(px(SEPARATOR_HEIGHT))
-                        .bg(border)
-                        .into_any_element(),
-                );
+                items.push(separator(border));
             }
             let controls = group.iter().map(|&operation| self.control(operation, cx));
             items.push(h_flex().gap_1().children(controls).into_any_element());
+        }
+        if self.on_flow.is_some() {
+            items.insert(FLOW_GROUP_AT, self.flow_button(cx));
+            items.insert(FLOW_GROUP_AT, separator(border));
         }
         let find = self.find_button();
         h_flex()
@@ -259,6 +306,29 @@ impl RenderOnce for RepoToolbar {
             .border_color(border)
             .children(items)
             .children(find)
+    }
+}
+
+fn separator(color: gpui_kit::Hsla) -> AnyElement {
+    div()
+        .w(px(1.))
+        .h(px(SEPARATOR_HEIGHT))
+        .bg(color)
+        .into_any_element()
+}
+
+fn flow_menu(menu: PopupMenu, set: bool, on_flow: Option<Handler<FlowAction>>) -> PopupMenu {
+    let item = |label: &'static str, action: FlowAction| {
+        let on_flow = on_flow.clone();
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            if let Some(on_flow) = &on_flow {
+                on_flow(&action, window, cx)
+            }
+        })
+    };
+    match set {
+        true => menu.item(item("Flow settings…", FlowAction::Settings)),
+        false => menu.item(item("Set up flow…", FlowAction::SetUp)),
     }
 }
 

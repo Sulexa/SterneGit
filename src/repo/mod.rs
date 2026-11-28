@@ -15,6 +15,7 @@ mod file_history;
 mod fix_preview;
 mod file_menu;
 mod file_tree;
+mod flow_dialog;
 mod history_list;
 mod hunk_actions;
 mod long_lines;
@@ -134,6 +135,7 @@ use status_bar::RepoStatusBar;
 use toolbar::{RepoToolbar, ToolbarState, notification};
 use worktree_bar::worktree_bar;
 use worktree_dialog::open_worktree_dialog;
+use flow_dialog::open_flow_dialog;
 use worktree_menu::{WorktreeAction, WorktreeMenu, confirm_remove, open_lock_dialog};
 use worktrees_panel::open_worktrees_panel;
 
@@ -1916,6 +1918,9 @@ impl RepoView {
             .on_pull_mode(cx.listener(|this, mode: &PullMode, _, cx| {
                 this.repository
                     .update(cx, |repository, cx| repository.choose_pull_mode(*mode, cx))
+            }))
+            .on_flow(cx.listener(|this, _: &toolbar::FlowAction, window, cx| {
+                open_flow_dialog(this.repository.clone(), window, cx)
             }))
             .on_find(
                 self.is_finding(cx),

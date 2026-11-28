@@ -15,6 +15,7 @@ use super::{
 use crate::{
     accounts,
     app::readers::Readers,
+    flow::Flow,
     git::{
         self, Attendance, Behind, CheckedOut, CommitMode, FileChange, History, MergeMode,
         PartAction, PullMode, PullSource, RefLabel, RemoteBranch, Repo, ResetMode, Scope, Side,
@@ -65,6 +66,7 @@ struct Opened {
     root: PathBuf,
     pull_mode: PullMode,
     has_stash: bool,
+    flow: Option<Flow>,
 }
 
 impl Opened {
@@ -79,12 +81,14 @@ impl Opened {
         let root = resolve(repo.location());
         let pull_mode = repo.pull_mode();
         let has_stash = repo.has_stash();
+        let flow = repo.flow().ok().flatten();
         Ok(Self {
             repo,
             history,
             root,
             pull_mode,
             has_stash,
+            flow,
         })
     }
 }
@@ -247,6 +251,28 @@ impl Repository {
         self.chosen_pull_mode
             .or_else(|| self.opened.value().map(|opened| opened.pull_mode))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn flow(&self) -> Option<&Flow> {
+        self.opened.value()?.flow.as_ref()
+    }
+
+    pub(crate) fn set_up_flow(&mut self, flow: Flow, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::FLOW_NOT_SET_UP.into(),
+            move |repo| repo.set_up_flow(&flow).map(|set_up| operation::flow_set_up(&flow, &set_up)),
+            cx,
+        );
+    }
+
+    pub(crate) fn save_flow(&mut self, flow: Flow, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::FLOW_NOT_SAVED.into(),
+            move |repo| repo.save_flow(&flow).map(|()| operation::flow_saved()),
+            cx,
+        );
     }
 
     pub(crate) fn staged_count(&self) -> usize {

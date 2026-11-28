@@ -6,6 +6,7 @@ mod app;
 mod assets;
 mod cli;
 mod connect;
+mod flow;
 mod git;
 mod hosting;
 mod media;

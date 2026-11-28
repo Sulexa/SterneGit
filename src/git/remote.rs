@@ -379,6 +379,10 @@ impl Repo {
         Ok(decode(&never_held).trim() == "0")
     }
 
+    pub(super) fn has_upstream(&self, branch: &str) -> Result<bool> {
+        Ok(self.configured_upstream(branch)?.is_some())
+    }
+
     fn configured_upstream(&self, branch: &str) -> Result<Option<ConfiguredUpstream>> {
         let local = branch_reference(branch)?;
         let local_name = local.as_bstr().to_string();

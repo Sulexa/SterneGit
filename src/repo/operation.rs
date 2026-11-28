@@ -498,6 +498,21 @@ pub(crate) fn worktree_lock_failed(name: &str, locked: bool) -> SharedString {
     .into()
 }
 
+pub(crate) const FLOW_NOT_SET_UP: &str = "Couldn't set up the flow";
+pub(crate) const FLOW_NOT_SAVED: &str = "Couldn't save the flow settings";
+
+pub(crate) fn flow_set_up(flow: &crate::flow::Flow, set_up: &crate::git::SetUp) -> SharedString {
+    let made = set_up.develop_made_from.as_ref().map(|main| match &set_up.pushed_to {
+        Some(upstream) => format!(" {} was made from {main} and pushed to {upstream}.", flow.develop),
+        None => format!(" {} was made from {main}.", flow.develop),
+    });
+    format!("The flow is set up.{}", made.unwrap_or_default()).into()
+}
+
+pub(crate) fn flow_saved() -> SharedString {
+    "Saved the flow settings".into()
+}
+
 pub(crate) const FORGOT_MISSING_WORKTREES: &str = "Forgot the worktrees whose folder is gone";
 pub(crate) const FORGET_MISSING_FAILED: &str = "Couldn't forget the missing worktrees";
 

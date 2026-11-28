@@ -681,8 +681,8 @@ const Catalog = (() => {
         },
         {
           name: 'FlowButton',
-          code: 'repo::flow::FlowButton (planned)',
-          source: 'src/repo/mod.rs',
+          code: 'repo::toolbar::RepoToolbar::flow_button',
+          source: 'src/repo/toolbar.rs',
           about: 'Flow ▾ in the RepoToolbar, after Branch. Opens the FlowMenu.',
           variants: [
             ['Closed', () => C.FlowButton({}), { w: 120 }],
@@ -691,8 +691,8 @@ const Catalog = (() => {
         },
         {
           name: 'FlowMenu',
-          code: 'repo::flow::FlowMenu (planned)',
-          source: 'src/repo/mod.rs',
+          code: 'repo::toolbar::flow_menu (Start and Finish planned)',
+          source: 'src/repo/toolbar.rs',
           about: 'Set up flow… alone when the repository has no flow; otherwise Start…, Finish for the checked-out flow branch, and Flow settings….',
           variants: [
             ['No flow yet', () => menuFrame(C.FlowMenu({ set: false }), 240)],
@@ -701,8 +701,8 @@ const Catalog = (() => {
         },
         {
           name: 'FlowSettingsDialog',
-          code: 'repo::flow::FlowSettingsDialog (planned)',
-          source: 'src/repo/mod.rs',
+          code: 'repo::flow_dialog::open_flow_dialog',
+          source: 'src/repo/flow_dialog.rs',
           about: 'Set up flow and Flow settings: main and develop, the tag prefix, and the kinds with their prefix, base, targets and merge modes.',
           variants: [
             ['Set up', () => bigDialog(C.FlowSettingsDialog({ setup: true, developExists: false, kinds: Sample.flowed.kinds }), 560, 760)],
