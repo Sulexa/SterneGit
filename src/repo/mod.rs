@@ -122,7 +122,7 @@ use operation::{Finish, Operation, Outcome};
 use operation_bar::OperationBar;
 use picked_panel::{PickedPanel, SelectPickedCommit};
 use pulls::{
-    CreatePull, Listing, PullMarks, PullView, PullViewEvent, Pulls, PullsSection, Reach,
+    CreatePull, Hosting, Listing, PullMarks, PullView, PullViewEvent, Pulls, PullsSection, Reach,
     SectionState, filter_label, marks_for, open_create_pull,
 };
 use ref_tree::RefGroup;
@@ -1042,10 +1042,23 @@ impl RepoView {
 
     fn pull_marks(&self, history: &History, cx: &Context<Self>) -> Arc<PullMarks> {
         let pulls = self.pulls.read(cx);
-        match pulls.hosting() {
-            Some(hosting) => Arc::new(marks_for(pulls.open(), &history.refs, &hosting.remote, &hosting.repo)),
-            None => Arc::default(),
+        let Some(hosting) = pulls.hosting() else {
+            return Arc::default();
+        };
+        let mut marks = marks_for(pulls.open(), &history.refs, &hosting.remote, &hosting.repo);
+        for pending in self.repository.read(cx).pending_pulls() {
+            if pulls.pending_state(pending.number) == Some(sternegit_protocol::PullState::Merged) {
+                marks.insert(
+                    format!("refs/heads/{}", pending.finish.branch),
+                    ui::PullMark {
+                        number: pending.number,
+                        draft: false,
+                        merged: true,
+                    },
+                );
+            }
         }
+        Arc::new(marks)
     }
 
     fn pull_offers(&self, marks: Arc<PullMarks>, cx: &Context<Self>) -> Option<PullOffers> {
@@ -1056,6 +1069,67 @@ impl RepoView {
             creates: hosting.creates,
             default_branch: pulls.default_branch().map(str::to_owned),
         })
+    }
+
+    fn merged_pending(&self, cx: &App) -> Vec<(SharedString, String)> {
+        let pulls = self.pulls.read(cx);
+        self.repository
+            .read(cx)
+            .pending_pulls()
+            .iter()
+            .filter(|pending| pulls.pending_state(pending.number) == Some(sternegit_protocol::PullState::Merged))
+            .map(|pending| {
+                let branch = &pending.finish.branch;
+                let rest: Vec<String> = pending
+                    .finish
+                    .steps()
+                    .iter()
+                    .skip(1)
+                    .filter(|step| !matches!(step, crate::flow::Step::Push { .. }))
+                    .map(|step| operation::flow_step(step, branch))
+                    .collect();
+                (SharedString::from(branch.clone()), rest.join(", "))
+            })
+            .collect()
+    }
+
+    fn finish_flow_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
+        let pulls = self.pulls.read(cx);
+        let by_pull = pulls.hosting().filter(|hosting| hosting.creates).cloned().map(|hosting| {
+            let this = cx.entity().downgrade();
+            let open: flow_finish_dialog::OpenPull = std::rc::Rc::new(move |finish: crate::flow::Finish, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |view, cx| view.open_finish_pull(hosting.clone(), finish, window, cx));
+            });
+            open
+        });
+        open_finish_dialog(self.repository.clone(), branch, by_pull, window, cx)
+    }
+
+    fn open_finish_pull(&mut self, hosting: Hosting, finish: crate::flow::Finish, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self
+            .repository
+            .read(cx)
+            .history()
+            .and_then(|history| history.refs.iter().find(|label| label.kind == RefKind::LocalBranch && label.name.as_str() == finish.branch).cloned())
+        else {
+            return;
+        };
+        let into = finish.merges.first().map(|(into, _)| into.clone());
+        let created_in = hosting.clone();
+        let request = CreatePull {
+            hosting,
+            repository: self.repository.clone(),
+            from,
+            into,
+            on_created: ui::handler(cx.listener(move |this, summary: &PullSummary, window, cx| {
+                let finish = finish.clone();
+                this.repository
+                    .update(cx, |repository, cx| repository.wait_for_pull(summary.number, finish, cx));
+                this.pulls.update(cx, |pulls, cx| pulls.reread(cx));
+                this.show_pull(summary.clone(), created_in.clone(), window, cx);
+            })),
+        };
+        open_create_pull(request, window, cx);
     }
 
     fn create_pull(&mut self, label: RefLabel, window: &mut Window, cx: &mut Context<Self>) {
@@ -1807,6 +1881,7 @@ impl RepoView {
         .pulls(offers)
         .flow_starts(flow_starts(repository.flow()))
         .flow(repository.flow().cloned())
+        .flow_merged(self.merged_pending(cx))
         .on_action(cx.listener(
             |this, (label, action): &(RefLabel, BranchAction), window, cx| {
                 this.act_on_branch(label.clone(), *action, window, cx)
@@ -1862,7 +1937,10 @@ impl RepoView {
             BranchAction::ShowPull(number) => self.select_pull(number, window, cx),
             BranchAction::CreatePull => self.create_pull(label, window, cx),
             BranchAction::StartFlow(kind) => open_start_dialog(repository, Some(kind), window, cx),
-            BranchAction::FinishFlow => open_finish_dialog(repository, label.name.to_string(), window, cx),
+            BranchAction::FinishFlow => self.finish_flow_branch(label.name.to_string(), window, cx),
+            BranchAction::FinishMerged => repository.update(cx, |repository, cx| {
+                repository.finish_merged_pull(label.name.to_string(), cx)
+            }),
         }
     }
 
@@ -1973,7 +2051,7 @@ impl RepoView {
                     toolbar::FlowAction::Finish => {
                         let head = repository.read(cx).history().and_then(|history| history.branch.clone());
                         if let Some(head) = head {
-                            open_finish_dialog(repository, head.to_string(), window, cx)
+                            this.finish_flow_branch(head.to_string(), window, cx)
                         }
                     }
                     toolbar::FlowAction::SetUp | toolbar::FlowAction::Settings => {

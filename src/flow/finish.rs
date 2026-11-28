@@ -12,6 +12,7 @@ pub(crate) struct Finish {
     pub(crate) delete: bool,
     pub(crate) push: bool,
     pub(crate) remote: Option<String>,
+    pub(crate) merged_on_server: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ struct SavedPlan {
     delete: bool,
     push: bool,
     remote: Option<String>,
+    #[serde(default)]
+    merged_on_server: bool,
     next: usize,
     set_aside: bool,
 }
@@ -45,10 +48,19 @@ impl FinishPlan {
             delete: finish.delete,
             push: finish.push,
             remote: finish.remote.clone(),
+            merged_on_server: finish.merged_on_server,
             next: self.next,
             set_aside: self.set_aside,
         };
         serde_json::to_string_pretty(&saved).unwrap_or_default()
+    }
+
+    pub(crate) fn of(finish: Finish) -> Self {
+        Self {
+            finish,
+            next: 0,
+            set_aside: false,
+        }
     }
 
     pub(crate) fn read(saved: &str) -> Option<Self> {
@@ -67,6 +79,7 @@ impl FinishPlan {
                 delete: saved.delete,
                 push: saved.push,
                 remote: saved.remote,
+                merged_on_server: saved.merged_on_server,
             },
             next: saved.next,
             set_aside: saved.set_aside,
@@ -85,6 +98,7 @@ impl FinishPlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
     Merge { into: String, mode: MergeMode },
+    Update { into: String },
     Tag { name: String, message: String },
     Push { branches: Vec<String>, tag: Option<String>, remote: String },
     Delete { remote: Option<String> },
@@ -94,9 +108,12 @@ impl Finish {
     pub(crate) fn steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
         for (ix, (into, mode)) in self.merges.iter().enumerate() {
-            steps.push(Step::Merge {
-                into: into.clone(),
-                mode: *mode,
+            steps.push(match ix == 0 && self.merged_on_server {
+                true => Step::Update { into: into.clone() },
+                false => Step::Merge {
+                    into: into.clone(),
+                    mode: *mode,
+                },
             });
             if ix == 0
                 && let Some((name, message)) = &self.tag
@@ -142,6 +159,7 @@ mod tests {
             delete: true,
             push: true,
             remote: Some("origin".to_owned()),
+            merged_on_server: false,
         }
     }
 
@@ -152,12 +170,24 @@ mod tests {
             .iter()
             .map(|step| match step {
                 Step::Merge { into, .. } => format!("merge into {into}"),
+                Step::Update { into } => format!("update {into}"),
                 Step::Tag { name, .. } => format!("tag {name}"),
                 Step::Push { branches, tag, .. } => format!("push {} {}", branches.join(" "), tag.as_deref().unwrap_or("")),
                 Step::Delete { .. } => "delete".to_owned(),
             })
             .collect();
         assert_eq!(names, ["merge into main", "tag v1.0", "merge into develop", "push main develop v1.0", "delete"]);
+    }
+
+    #[test]
+    fn a_release_merged_by_its_pull_request_updates_main_instead_of_merging() {
+        let finish = Finish {
+            merged_on_server: true,
+            ..release()
+        };
+        assert_eq!(finish.steps()[0], Step::Update { into: "main".to_owned() });
+        assert!(matches!(finish.steps()[2], Step::Merge { .. }));
+        assert_eq!(FinishPlan::read(&FinishPlan::of(finish.clone()).saved()).map(|plan| plan.finish), Some(finish));
     }
 
     #[test]

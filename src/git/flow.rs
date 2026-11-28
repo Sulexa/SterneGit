@@ -9,11 +9,19 @@ use crate::flow::{Finish, FinishPlan, Flow, OWN_SECTION, Step, config_lines, own
 
 const FLOW_KEYS: &str = "^(gitflow|sternegit-flow)\\.";
 const FINISH_PLAN: &str = "sternegit-flow-finish.json";
+const PENDING: &str = "sternegit-flow-pending";
+const PENDING_KEYS: &str = "^sternegit-flow-pending\\.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SetUp {
     pub(crate) develop_made_from: Option<String>,
     pub(crate) pushed_to: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingPull {
+    pub(crate) number: u64,
+    pub(crate) finish: Finish,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +39,66 @@ impl Repo {
             next: 0,
             set_aside,
         })
+    }
+
+    pub(crate) fn wait_for_pull(&self, number: u64, finish: &Finish) -> Result<()> {
+        let rest = Finish {
+            merged_on_server: true,
+            ..finish.clone()
+        };
+        let plan = serde_json::to_string(&serde_json::from_str::<serde_json::Value>(&FinishPlan::of(rest).saved())?)?;
+        for (key, value) in [("pull", number.to_string()), ("plan", plan)] {
+            let key = format!("{PENDING}.{}.{key}", finish.branch);
+            run(&self.location, &["config", "--local", &key, &value], Exit::Success)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pending_pulls(&self) -> Vec<PendingPull> {
+        let listed = run_text(&self.location, &["config", "--local", "--get-regexp", PENDING_KEYS], Exit::SuccessOrDifference)
+            .unwrap_or_default();
+        let entries = config_lines(&listed);
+        let value = |branch: &str, name: &str| {
+            let key = format!("{PENDING}.{branch}.{name}");
+            entries.iter().find(|(found, _)| found.eq_ignore_ascii_case(&key)).map(|(_, value)| value.clone())
+        };
+        let mut branches: Vec<String> = Vec::new();
+        for (key, _) in &entries {
+            if let Some((branch, _)) = key.get(PENDING.len() + 1..).and_then(|rest| rest.rsplit_once('.'))
+                && !branches.iter().any(|known| known == branch)
+            {
+                branches.push(branch.to_owned());
+            }
+        }
+        branches
+            .iter()
+            .filter_map(|branch| {
+                let number = value(branch, "pull")?.trim().parse().ok()?;
+                let plan = FinishPlan::read(&value(branch, "plan")?)?;
+                Some(PendingPull {
+                    number,
+                    finish: plan.finish,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn forget_pending_pull(&self, branch: &str) -> Result<()> {
+        run(
+            &self.location,
+            &["config", "--local", "--remove-section", &format!("{PENDING}.{branch}")],
+            Exit::Success,
+        )
+        .map(drop)
+    }
+
+    pub(crate) fn finish_merged_pull(&self, branch: &str) -> Result<Option<(Finish, Finished)>> {
+        let Some(pending) = self.pending_pulls().into_iter().find(|pending| pending.finish.branch == branch) else {
+            return Ok(None);
+        };
+        self.forget_pending_pull(branch)?;
+        let finished = self.finish_flow_branch(&pending.finish)?;
+        Ok(Some((pending.finish, finished)))
     }
 
     pub(crate) fn pending_finish(&self) -> Option<FinishPlan> {
@@ -86,6 +154,10 @@ impl Repo {
                             set_aside,
                         });
                     }
+                }
+                Step::Update { into } => {
+                    self.update_base(into)?;
+                    self.check_out(into)?;
                 }
                 Step::Tag { name, message } => {
                     let tip = head_commit(&self.local()).ok_or_else(|| anyhow::anyhow!("HEAD has no commit to tag"))?;
@@ -243,6 +315,7 @@ mod tests {
             delete: true,
             push: true,
             remote: None,
+            merged_on_server: false,
         }
     }
 
@@ -358,6 +431,46 @@ mod tests {
         assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
         scratch.git(&["merge-base", "--is-ancestor", fix.trim(), "develop"])?;
         assert_eq!(scratch.git(&["log", "-1", "--format=%P", "develop"])?.split_whitespace().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_merged_by_its_pull_request_is_tagged_on_the_updated_main_and_merged_on() -> Result<()> {
+        let (_origin, scratch, other) = behind_origin("flow-finish-pull")?;
+        scratch.git(&["switch", "--quiet", "--create=release/1.0", "develop"])?;
+        scratch.commit("bump")?;
+        let tip = scratch.head()?;
+        scratch.git(&["push", "--quiet", "--set-upstream", "origin", "release/1.0"])?;
+        let mut release = finish("release/1.0", "release", &["main", "develop"], Some("v1.0"));
+        release.remote = Some("origin".to_owned());
+        release.push = false;
+        let repo = scratch.open()?.0;
+        repo.wait_for_pull(42, &release)?;
+        let pending = repo.pending_pulls();
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].number, pending[0].finish.merged_on_server), (42, true));
+        other.git(&["fetch", "--quiet", "origin"])?;
+        other.git(&["switch", "--quiet", "main"])?;
+        other.git(&["merge", "--quiet", "--no-ff", "--no-edit", "origin/release/1.0"])?;
+        other.git(&["push", "--quiet", "origin", "main"])?;
+        scratch.git(&["fetch", "--quiet", "origin"])?;
+        let (_, finished) = scratch.open()?.0.finish_merged_pull("release/1.0")?.expect("a pending pull");
+        assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
+        let server_main = other.head()?;
+        assert_eq!(scratch.git(&["rev-parse", "main"])?.trim(), server_main);
+        assert_eq!(scratch.git(&["rev-parse", "v1.0^{commit}"])?.trim(), server_main);
+        scratch.git(&["merge-base", "--is-ancestor", &tip, "develop"])?;
+        assert!(scratch.open()?.0.pending_pulls().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_pull_request_is_forgotten() -> Result<()> {
+        let scratch = with_develop("flow-pending-forget")?;
+        let repo = scratch.open()?.0;
+        repo.wait_for_pull(7, &finish("feature/x", "feature", &["develop"], None))?;
+        repo.forget_pending_pull("feature/x")?;
+        assert!(scratch.open()?.0.pending_pulls().is_empty());
         Ok(())
     }
 

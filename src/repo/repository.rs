@@ -68,6 +68,7 @@ struct Opened {
     has_stash: bool,
     flow: Option<Flow>,
     finish_plan: Option<crate::flow::FinishPlan>,
+    pending_pulls: Vec<git::PendingPull>,
 }
 
 impl Opened {
@@ -84,6 +85,7 @@ impl Opened {
         let has_stash = repo.has_stash();
         let flow = repo.flow().ok().flatten();
         let finish_plan = repo.pending_finish();
+        let pending_pulls = repo.pending_pulls();
         Ok(Self {
             repo,
             history,
@@ -92,6 +94,7 @@ impl Opened {
             has_stash,
             flow,
             finish_plan,
+            pending_pulls,
         })
     }
 }
@@ -262,6 +265,42 @@ impl Repository {
 
     pub(crate) fn finish_plan(&self) -> Option<&crate::flow::FinishPlan> {
         self.opened.value()?.finish_plan.as_ref()
+    }
+
+    pub(crate) fn pending_pulls(&self) -> &[git::PendingPull] {
+        self.opened.value().map_or(&[], |opened| opened.pending_pulls.as_slice())
+    }
+
+    pub(crate) fn wait_for_pull(&mut self, number: u64, finish: crate::flow::Finish, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::flow_not_finished(&finish.branch),
+            move |repo| repo.wait_for_pull(number, &finish).map(|()| Outcome::Quiet),
+            cx,
+        );
+    }
+
+    pub(crate) fn forget_pending_pull(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::flow_not_finished(&branch),
+            move |repo| repo.forget_pending_pull(&branch).map(|()| Outcome::Quiet),
+            cx,
+        );
+    }
+
+    pub(crate) fn finish_merged_pull(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.write_and_report(
+            None,
+            operation::flow_not_finished(&branch),
+            move |repo| {
+                Ok(match repo.finish_merged_pull(&branch)? {
+                    Some((finish, finished)) => operation::flow_finished(&finish, finished),
+                    None => Outcome::Quiet,
+                })
+            },
+            cx,
+        );
     }
 
     pub(crate) fn finish_the_rest(&mut self, cx: &mut Context<Self>) {

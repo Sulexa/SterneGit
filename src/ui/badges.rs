@@ -30,11 +30,14 @@ fn ref_icon(kind: RefKind) -> IconName {
 pub(crate) struct PullMark {
     pub(crate) number: u64,
     pub(crate) draft: bool,
+    pub(crate) merged: bool,
 }
 
 pub(crate) fn pull_chip(mark: PullMark, cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let (color, icon) = if mark.draft {
+    let (color, icon) = if mark.merged {
+        (theme.magenta, IconName::GitMerge)
+    } else if mark.draft {
         (theme.muted_foreground, IconName::GitPullRequestDraft)
     } else {
         (theme.green, IconName::GitPullRequest)
@@ -42,7 +45,13 @@ pub(crate) fn pull_chip(mark: PullMark, cx: &App) -> AnyElement {
     let words = format!(
         "Pull request #{}{}",
         mark.number,
-        if mark.draft { ", a draft" } else { "" }
+        if mark.merged {
+            " was merged: finish the rest from this branch's menu"
+        } else if mark.draft {
+            ", a draft"
+        } else {
+            ""
+        }
     );
     h_flex()
         .id(SharedString::from(format!("pull-chip-{}", mark.number)))

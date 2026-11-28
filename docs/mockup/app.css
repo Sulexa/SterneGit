@@ -1843,7 +1843,6 @@
 .dialog.flow { width: 720px; }
 .input > .before { margin-right: 1px; }
 .flow-button > .h > .icon { color: var(--muted); }
-.flow-note { color: var(--magenta); padding: 0 6px; border: 1px solid color-mix(in srgb, var(--magenta) 40%, transparent); border-radius: 9px; line-height: 16px; }
 .flow-step { color: var(--foreground); }
 .flow-kinds { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .flow-kind-row { gap: 8px; height: 32px; padding: 0 10px; }

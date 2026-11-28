@@ -40,6 +40,7 @@ pub(crate) enum BranchAction {
     CreatePull,
     StartFlow(usize),
     FinishFlow,
+    FinishMerged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +85,7 @@ pub(crate) struct BranchMenu {
     pulls: Option<PullOffers>,
     flow_starts: Arc<[FlowStart]>,
     flow: Option<Arc<crate::flow::Flow>>,
+    flow_merged: Arc<[(SharedString, String)]>,
     on_action: Option<Handler<(RefLabel, BranchAction)>>,
 }
 
@@ -125,6 +127,7 @@ impl BranchMenu {
             pulls: None,
             flow_starts: Arc::from([]),
             flow: None,
+            flow_merged: Arc::from([]),
             on_action: None,
         }
     }
@@ -134,6 +137,11 @@ impl BranchMenu {
         branches: impl IntoIterator<Item = SharedString>,
     ) -> Self {
         self.checked_out_elsewhere = branches.into_iter().collect();
+        self
+    }
+
+    pub(crate) fn flow_merged(mut self, merged: Vec<(SharedString, String)>) -> Self {
+        self.flow_merged = merged.into();
         self
     }
 
@@ -219,8 +227,10 @@ impl BranchMenu {
                 .flow
                 .as_ref()
                 .is_some_and(|flow| flow.finishes(&label.name).is_some());
+        let merged = local && self.flow_merged.iter().any(|(branch, _)| *branch == label.name);
         [
-            finishes.then(|| actions(&[FinishFlow])),
+            merged.then(|| actions(&[FinishMerged])),
+            (finishes && !merged).then(|| actions(&[FinishFlow])),
             (!starts.is_empty()).then_some(starts),
             label.can_be_checked_out().then(|| actions(&[CheckOut])),
             elsewhere.then(|| actions(&[OpenWorktree])),
@@ -272,6 +282,14 @@ impl BranchMenu {
             ),
             BranchAction::ShowPull(number) => format!("Show pull request #{number}"),
             BranchAction::CreatePull => CREATE_PULL.to_owned(),
+            BranchAction::FinishMerged => {
+                let rest = self
+                    .flow_merged
+                    .iter()
+                    .find(|(branch, _)| *branch == label.name)
+                    .map_or_else(String::new, |(_, rest)| format!(" ({rest})"));
+                format!("Finish the rest of {}{rest}", label.name)
+            }
             BranchAction::FinishFlow => {
                 let kind = self
                     .flow
@@ -498,7 +516,7 @@ mod tests {
 
     #[test]
     fn with_a_connector_a_branch_offers_its_pull_request_or_to_create_one() {
-        let marks: PullMarks = [("refs/heads/feature/diff-view".to_owned(), PullMark { number: 12, draft: false })].into();
+        let marks: PullMarks = [("refs/heads/feature/diff-view".to_owned(), PullMark { number: 12, draft: false, merged: false })].into();
         let offers = PullOffers {
             marks: Arc::new(marks),
             creates: true,

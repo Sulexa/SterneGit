@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use sternegit_protocol::{Cursor, Page, PullState, PullSummary, RepoRef, StateFilter};
 use gpui_kit::{App, Context, Entity, SharedString, Subscription, Task};
@@ -66,6 +66,8 @@ pub(crate) struct Pulls {
     default_branch: Option<String>,
     reading_default_branch: Option<Task<()>>,
     repository: Entity<Repository>,
+    pending: HashMap<u64, PullState>,
+    checking: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -75,7 +77,8 @@ impl Pulls {
             cx.observe_global::<Connectors>(|this, cx| this.settle(cx)),
             cx.subscribe(&repository, |this, _, event, cx| {
                 if matches!(event, RepositoryEvent::Fetched) {
-                    this.reread(cx)
+                    this.reread(cx);
+                    this.check_pending(cx)
                 }
             }),
         ];
@@ -91,8 +94,48 @@ impl Pulls {
             default_branch: None,
             reading_default_branch: None,
             repository,
+            pending: HashMap::new(),
+            checking: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(crate) fn pending_state(&self, number: u64) -> Option<PullState> {
+        self.pending.get(&number).copied()
+    }
+
+    pub(crate) fn check_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(hosting) = self.hosting.clone() else {
+            return;
+        };
+        let pending = self.repository.read(cx).pending_pulls().to_vec();
+        if pending.is_empty() || self.checking.is_some() {
+            return;
+        }
+        let calls: Vec<_> = pending
+            .iter()
+            .map(|pending| (pending.number, pending.finish.branch.clone(), hosting.forge.pull(pending.number)))
+            .collect();
+        let read = async move {
+            let mut states = Vec::new();
+            for (number, branch, call) in calls {
+                if let Ok(details) = call.await {
+                    states.push((number, branch, details.summary.state));
+                }
+            }
+            states
+        };
+        self.checking = Some(run_async_in_background(cx, read, |this, states, cx| {
+            this.checking = None;
+            for (number, branch, state) in states {
+                this.pending.insert(number, state);
+                if state == PullState::Closed {
+                    this.repository
+                        .update(cx, |repository, cx| repository.forget_pending_pull(branch, cx));
+                }
+            }
+            cx.notify();
+        }));
     }
 
     pub(crate) fn reach(&self) -> &Reach {

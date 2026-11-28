@@ -144,7 +144,7 @@ Open a pull request into main pushes the branch and opens today's Create pull re
 ```
 
 - After each fetch, SterneGit asks the connector for the pull request's state, so a squash or rebase merge on the server counts too.
-- Merged: the branch's left-pane row shows merged beside the pull request's number, and its menu offers Finish release 1.4.0 (tag, into develop, delete) at the top. That runs the plan from the tag onwards, with main pulled first.
+- Merged: the branch's left-pane row shows the pull request's number in magenta with the merge icon, and its menu offers Finish the rest of release/1.4.0 (tag v1.4.0, merge release/1.4.0 into develop, delete release/1.4.0) at the top. That updates main to the server's, then runs the plan from the tag onwards.
 - Closed without merging: the pending section is removed and the row goes back to normal.
 - A pull request only goes into the first target. Kinds with one target, such as feature, are done once it merges, apart from Delete.
 

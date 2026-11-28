@@ -728,7 +728,7 @@ const Catalog = (() => {
         },
         {
           name: 'FlowFinishDialog',
-          code: 'repo::flow_finish_dialog::open_finish_dialog (pull request choice planned)',
+          code: 'repo::flow_finish_dialog::open_finish_dialog',
           source: 'src/repo/flow_finish_dialog.rs',
           about: 'The steps of a finish: each merge with its mode, the tag, then Delete and Push; with a hosting account, Merge here or Open a pull request into the first target.',
           variants: [

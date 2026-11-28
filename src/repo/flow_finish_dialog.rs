@@ -12,6 +12,7 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         menu::PopupMenuItem,
+        radio::Radio,
         v_flex,
     },
     div,
@@ -33,6 +34,8 @@ const TAG_WIDTH: f32 = 150.;
 const STEP_SIZE: f32 = 20.;
 const ABOUT: &str = "Runs these steps in order. Uncommitted changes are set aside first and brought back at the end. If a merge stops on a conflict, the steps after it wait for you.";
 
+pub(crate) type OpenPull = std::rc::Rc<dyn Fn(Finish, &mut Window, &mut App)>;
+
 struct FinishTarget {
     branch: String,
     mode: MergeMode,
@@ -48,6 +51,8 @@ struct FinishForm {
     push: bool,
     remote: Option<String>,
     shared: bool,
+    by_pull: bool,
+    via_pull: bool,
     refs: Arc<[RefLabel]>,
     _edits: Vec<Subscription>,
 }
@@ -82,6 +87,7 @@ impl FinishForm {
             delete: self.delete,
             push: self.push,
             remote: self.remote.clone(),
+            merged_on_server: false,
         })
     }
 
@@ -137,8 +143,52 @@ impl Render for FinishForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let mut steps = Vec::new();
+        let choice = self.by_pull.then(|| {
+            let into = self.targets.first().map_or_else(String::new, |target| target.branch.clone());
+            let via_pull = self.via_pull;
+            h_flex()
+                .gap_4()
+                .h_8()
+                .child(
+                    Radio::new("flow-finish-here")
+                        .label("Merge here")
+                        .checked(!via_pull)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.via_pull = false;
+                            cx.notify()
+                        })),
+                )
+                .child(
+                    Radio::new("flow-finish-pull")
+                        .label(format!("Open a pull request into {into}"))
+                        .checked(via_pull)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.via_pull = true;
+                            cx.notify()
+                        })),
+                )
+        });
         for at in 0..self.targets.len() {
             let target = &self.targets[at];
+            if at == 0 && self.via_pull {
+                let text = format!("Push {} and open a pull request into {}", self.branch, target.branch);
+                let later = "Once the pull request is merged, this branch's menu offers the steps below.";
+                let row = v_flex()
+                    .gap_0p5()
+                    .child(div().sm_text().child(text))
+                    .child(div().xs_text().text_color(muted).child(later));
+                steps.push(self.step(steps.len() + 1, row, cx));
+                if let Some((name, message)) = &self.tag {
+                    let problem = self.tag_problem(cx).map(|problem| Note::Problem(problem.into()));
+                    let fields = h_flex()
+                        .gap_3()
+                        .items_start()
+                        .child(div().w(px(TAG_WIDTH)).flex_none().child(field("Tag", Input::new(name), problem, cx)))
+                        .child(div().flex_1().min_w_0().child(field("Message", Input::new(message), None, cx)));
+                    steps.push(self.step(steps.len() + 1, fields, cx));
+                }
+                continue;
+            }
             let instead = target.instead.clone().map(|develop| {
                 let note = format!(
                     "{} is open, so the fix goes there; it reaches {develop} when that branch finishes.",
@@ -203,6 +253,7 @@ impl Render for FinishForm {
             .gap_4()
             .mt_1()
             .child(div().sm_text().text_color(muted).child(ABOUT))
+            .children(choice)
             .child(v_flex().gap_3().children(steps))
             .child(
                 v_flex()
@@ -222,7 +273,13 @@ impl Render for FinishForm {
     }
 }
 
-pub(crate) fn open_finish_dialog(repository: Entity<Repository>, branch: String, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_finish_dialog(
+    repository: Entity<Repository>,
+    branch: String,
+    by_pull: Option<OpenPull>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let read = repository.read(cx);
     let (Some(flow), Some(history)) = (read.flow().cloned(), read.history().cloned()) else {
         return;
@@ -277,14 +334,22 @@ pub(crate) fn open_finish_dialog(repository: Entity<Repository>, branch: String,
             tag,
             remote,
             shared,
+            by_pull: by_pull.is_some(),
+            via_pull: false,
             refs,
             _edits: edits,
         }
     });
     window.open_dialog(cx, move |dialog, _, cx| {
         let ready = form.read(cx).ready(cx).is_some();
+        let via_pull = form.read(cx).via_pull;
         let form_on_ok = form.clone();
         let repository = repository.clone();
+        let by_pull = by_pull.clone();
+        let (label, icon) = match via_pull {
+            true => ("Push and open pull request".to_owned(), IconName::GitPullRequest),
+            false => (button.clone(), IconName::GitMerge),
+        };
         dialog
             .title(title.clone())
             .w(px(WIDTH))
@@ -296,17 +361,20 @@ pub(crate) fn open_finish_dialog(repository: Entity<Repository>, branch: String,
                         DialogAction::new().child(
                             Button::new("finish-flow-branch")
                                 .primary()
-                                .icon(IconName::GitMerge)
-                                .label(button.clone())
+                                .icon(icon)
+                                .label(label)
                                 .disabled(!ready),
                         ),
                     ),
             )
-            .on_ok(move |_, _, cx| {
+            .on_ok(move |_, window, cx| {
                 let Some(finish) = form_on_ok.read(cx).ready(cx) else {
                     return false;
                 };
-                repository.update(cx, |repository, cx| repository.finish_flow(finish, cx));
+                match (form_on_ok.read(cx).via_pull, by_pull.clone()) {
+                    (true, Some(open)) => window.defer(cx, move |window, cx| open(finish, window, cx)),
+                    _ => repository.update(cx, |repository, cx| repository.finish_flow(finish, cx)),
+                }
                 true
             })
     });

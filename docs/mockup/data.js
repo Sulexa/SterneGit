@@ -100,7 +100,7 @@ const Sample = (() => {
     const badges = (list, row) => list.filter((label) => label.row === row).map(({ name, kind, head }) => (head ? [name, kind, true] : [name, kind]));
     const make = (list, head = 'develop') => ({ ...history, head, refs: list, commits: commits.map((commit, row) => ({ ...commit, refs: badges(list, row) })) });
     const withHead = (name) => labels.map((label) => ({ ...label, head: label.name === name }));
-    const merged = labels.map((label) => (label.name === 'release/0.3.0' ? { ...label, pull: { number: 42, state: 'merged' }, flowMerged: 'main' } : label));
+    const merged = labels.map((label) => (label.name === 'release/0.3.0' ? { ...label, pull: { number: 42, state: 'merged' } } : label));
     const kinds = [
       { id: 'feature', name: 'Feature', prefix: 'feature/', from: 'develop', into: [{ branch: 'develop', mode: 'merge-commit' }], tag: false },
       { id: 'release', name: 'Release', prefix: 'release/', from: 'develop', into: [{ branch: 'main', mode: 'merge-commit' }, { branch: 'develop', mode: 'merge-commit' }], tag: true },

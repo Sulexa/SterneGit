@@ -1422,15 +1422,15 @@ const Screens = (() => {
     },
     {
       id: 'flow-finish-release',
-      title: 'Finish a release (planned)',
+      title: 'Finish a release',
       about: "A release merges into main, then tags main's new tip, then merges into develop. The tag is the tag prefix and the branch suffix, v0.3.0, annotated with Release 0.3.0; both can be edited. With a GitHub account for origin, Merge here and Open a pull request into main are offered on top; Merge here is picked.",
-      source: 'src/repo/branch_menu.rs',
+      source: 'src/repo/flow_finish_dialog.rs',
       render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: releaseTargets, tag: 'v0.3.0', message: 'Release 0.3.0', pull: true }) }),
     },
     {
       id: 'flow-finish-release-pull',
-      title: 'Finish a release with a pull request (planned)',
-      about: "Open a pull request into main pushes release/0.3.0 and opens the Create pull request form with main as its target. The rest of the plan, the tag, the merge into develop and the deletion, is kept in the repository's git config until the pull request is merged.",
+      title: 'Finish a release with a pull request',
+      about: "Open a pull request into main replaces the first merge with Push and open pull request, which opens the Create pull request form with main as its target; it pushes the branch when it creates the pull request. Once the pull request exists, the rest of the plan, with the tag, the merge into develop, Push and Delete as set here, is kept in the repository's git config under sternegit-flow-pending until the pull request is merged.",
       source: 'src/repo/pulls/create.rs',
       render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: releaseTargets, tag: 'v0.3.0', message: 'Release 0.3.0', pull: true, via: 'pull' }) }),
     },
@@ -1472,13 +1472,13 @@ const Screens = (() => {
     },
     {
       id: 'flow-pull-merged',
-      title: 'Release pull request merged (planned)',
-      about: "After a fetch, SterneGit asks the connector about pull requests a finish waits for, so a squash or rebase merge on the server counts too. Pull request #42 was merged into main, so release/0.3.0's row says merged, with the pull request's number (hovering names main), and its BranchMenu offers the rest at the top: pull main, tag it v0.3.0, merge into develop and delete. A pull request closed without merging drops the saved plan.",
-      source: 'src/repo/refs_list.rs',
+      title: 'Release pull request merged',
+      about: "After each fetch, SterneGit asks the connector about the pull requests a finish waits for, so a squash or rebase merge on the server counts too. Pull request #42 was merged into main, so release/0.3.0's row shows #42 in magenta with the merge icon, and its BranchMenu offers the rest at the top: update main to the server's, tag it v0.3.0, merge into develop, push and delete. A pull request closed without merging drops the saved plan.",
+      source: 'src/repo/branch_menu.rs',
       render: () =>
         flowScreen({
           view: flowed.merged,
-          overlays: C.BranchMenu({ label: flowRef('release/0.3.0', flowed.merged), current: 'develop', left: 196, top: 446, hot: FlowTexts.finishRest('Release', '0.3.0'), flow: [FlowTexts.finishRest('Release', '0.3.0')] }),
+          overlays: C.BranchMenu({ label: flowRef('release/0.3.0', flowed.merged), current: 'develop', left: 196, top: 446, hot: FlowTexts.finishRest('release/0.3.0', 'tag v0.3.0, merge release/0.3.0 into develop, delete release/0.3.0'), flow: [FlowTexts.finishRest('release/0.3.0', 'tag v0.3.0, merge release/0.3.0 into develop, delete release/0.3.0')] }),
         }),
     },
     {

@@ -16,6 +16,7 @@ pub(crate) fn marks_for(pulls: &[PullSummary], refs: &[RefLabel], remote: &str, 
         let mark = PullMark {
             number: pull.number,
             draft: pull.draft,
+            merged: false,
         };
         for label in heads_of(pull, refs, remote, repo) {
             marks.entry(label.full_name()).or_insert(mark);
@@ -87,7 +88,7 @@ mod tests {
             label("origin/feature/diff-view", RefKind::RemoteBranch, None),
         ];
         let marks = marks_for(&[pull(12, "feature/diff-view", "sternegit-org")], &refs, "origin", &repo("sternegit-org"));
-        assert_eq!(marks.get("refs/heads/diff-view"), Some(&PullMark { number: 12, draft: false }));
+        assert_eq!(marks.get("refs/heads/diff-view"), Some(&PullMark { number: 12, draft: false, merged: false }));
         assert_eq!(marks.len(), 1);
     }
 
@@ -95,7 +96,7 @@ mod tests {
     fn without_a_local_branch_the_remote_branch_carries_it() {
         let refs = [label("origin/feature/blame", RefKind::RemoteBranch, None)];
         let marks = marks_for(&[draft(pull(11, "feature/blame", "sternegit-org"))], &refs, "origin", &repo("sternegit-org"));
-        assert_eq!(marks.get("refs/remotes/origin/feature/blame"), Some(&PullMark { number: 11, draft: true }));
+        assert_eq!(marks.get("refs/remotes/origin/feature/blame"), Some(&PullMark { number: 11, draft: true, merged: false }));
     }
 
     #[test]

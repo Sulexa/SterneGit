@@ -524,6 +524,7 @@ pub(crate) fn flow_step(step: &crate::flow::Step, branch: &str) -> String {
     use crate::flow::Step;
     match step {
         Step::Merge { into, .. } => format!("merge {branch} into {into}"),
+        Step::Update { into } => format!("update {into}"),
         Step::Tag { name, .. } => format!("tag {name}"),
         Step::Push { branches, tag, .. } => {
             let mut sent = branches.clone();
