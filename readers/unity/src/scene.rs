@@ -653,7 +653,7 @@ pub(crate) fn component_part(component: &Document, lookup: &Lookup) -> Part {
         .flatten();
     let title = script.as_deref().map_or_else(|| component_title(&component.type_name), nicify);
     let mut skipped = ALWAYS_SKIPPED.to_vec();
-    if script.is_some() {
+    if script.is_some() && owner_id(&component.body).is_some() {
         skipped.push("m_Name");
     }
     let mut found = fields(&component.body, &skipped, lookup);
@@ -905,5 +905,23 @@ Transform:
         let field = |part: usize, label: &str| item.parts[part].fields.iter().find(|field| field.label == label).map(|field| field.value.clone());
         assert_eq!(field(0, "GUID").map(|value| value.text()).as_deref(), Some("9a3c51e07d2b4f6c8e1a0b2c3d4e5f60"));
         assert_eq!(field(1, "Preload Audio Data"), Some(Value::Flag(true)));
+    }
+
+    #[test]
+    fn a_scriptable_object_keeps_its_name_as_a_field() {
+        let text = "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_GameObject: {fileID: 0}
+  m_Script: {fileID: 11500000, guid: 7bacc4f68282d584783fdd9b3d0bab2f, type: 3}
+  m_Name: CARD_MASTERMIND_1_CIRCLE_GREEN
+  number: 1
+";
+        let mut lookup = Lookup::default();
+        lookup.assets.insert("7bacc4f68282d584783fdd9b3d0bab2f".to_owned(), "Assets/Scripts/CardData.cs".to_owned());
+        let model = Model::from_documents(UnityKind::Asset, &documents(text), "Assets/Cards/CARD_MASTERMIND_1_CIRCLE_GREEN.asset", &lookup);
+        let labels: Vec<&str> = model.items[0].parts[0].fields.iter().map(|field| field.label.as_str()).collect();
+        assert_eq!(labels, ["Name", "Number"]);
     }
 }
