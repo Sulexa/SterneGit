@@ -1840,6 +1840,26 @@
 .comment-box .problem { color: var(--red); }
 .push-note { gap: 8px; padding: 8px 10px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--blue) 30%, transparent); background: color-mix(in srgb, var(--blue) 8%, transparent); }
 .dialog.wider { width: 600px; }
+.dialog.flow { width: 720px; }
+.input > .before { margin-right: 1px; }
+.flow-button > .h > .icon { color: var(--muted); }
+.flow-note { color: var(--magenta); padding: 0 6px; border: 1px solid color-mix(in srgb, var(--magenta) 40%, transparent); border-radius: 9px; line-height: 16px; }
+.flow-step { color: var(--foreground); }
+.flow-kinds { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.flow-kind-row { gap: 8px; height: 32px; padding: 0 10px; }
+.flow-kind-row + .flow-kind-row, .flow-kind-fields + .flow-kind-row { border-top: 1px solid var(--border); }
+.flow-kind-row.open { background: var(--secondary); }
+.flow-kind-name { width: 64px; flex: none; }
+.flow-kind-prefix { width: 72px; flex: none; color: var(--muted); }
+.flow-kind-fields { gap: 12px; padding: 12px 12px 14px 32px; background: var(--secondary); border-top: 1px solid var(--border); }
+.flow-kind-actions { gap: 4px; margin-top: 6px; }
+.flow-target { gap: 8px; }
+.flow-open-first { padding: 6px 0 0 2px; }
+.flow-steps { gap: 12px; }
+.flow-step-row { gap: 10px; align-items: flex-start; }
+.flow-step-number { width: 20px; height: 20px; margin-top: 6px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--secondary); color: var(--muted); }
+.flow-instead { gap: 8px; }
+.flow-fetching { gap: 6px; }
 .dialog .arrow { flex: none; padding-bottom: 8px; }
 .method-choices { gap: 6px; }
 .method-choice { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }

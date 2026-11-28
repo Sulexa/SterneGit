@@ -80,6 +80,37 @@ const Sample = (() => {
     return { ...history, refs: moved, commits: commits.map((commit, row) => ({ ...commit, refs: badges(row) })) };
   })();
 
+  const flowed = (() => {
+    const labels = [
+      { name: 'develop', kind: 'local', row: 0, head: true, upstream: 'origin/develop' },
+      { name: 'feature/blame', kind: 'local', row: 9 },
+      { name: 'feature/diff-view', kind: 'local', row: 2 },
+      { name: 'feature/login-page', kind: 'local', row: 3 },
+      { name: 'feature/tabs', kind: 'local', row: 5 },
+      { name: 'hotfix/0.2.1', kind: 'local', row: 7 },
+      { name: 'main', kind: 'local', row: 6, upstream: 'origin/main' },
+      { name: 'release/0.3.0', kind: 'local', row: 1 },
+      { name: 'origin/develop', kind: 'remote', row: 0 },
+      { name: 'origin/feature/diff-view', kind: 'remote', row: 2 },
+      { name: 'origin/main', kind: 'remote', row: 6 },
+      { name: 'origin/release/0.3.0', kind: 'remote', row: 1 },
+      { name: 'v0.1.0', kind: 'tag', row: 10 },
+      { name: 'v0.2.0', kind: 'tag', row: 6 },
+    ];
+    const badges = (list, row) => list.filter((label) => label.row === row).map(({ name, kind, head }) => (head ? [name, kind, true] : [name, kind]));
+    const make = (list, head = 'develop') => ({ ...history, head, refs: list, commits: commits.map((commit, row) => ({ ...commit, refs: badges(list, row) })) });
+    const withHead = (name) => labels.map((label) => ({ ...label, head: label.name === name }));
+    const merged = labels.map((label) => (label.name === 'release/0.3.0' ? { ...label, pull: { number: 42, state: 'merged' }, flowMerged: 'main' } : label));
+    const kinds = [
+      { id: 'feature', name: 'Feature', prefix: 'feature/', from: 'develop', into: [{ branch: 'develop', mode: 'merge-commit' }], tag: false },
+      { id: 'release', name: 'Release', prefix: 'release/', from: 'develop', into: [{ branch: 'main', mode: 'merge-commit' }, { branch: 'develop', mode: 'merge-commit' }], tag: true },
+      { id: 'hotfix', name: 'Hotfix', prefix: 'hotfix/', from: 'main', into: [{ branch: 'main', mode: 'merge-commit' }, { branch: 'develop', mode: 'merge-commit', openFirst: 'release' }], tag: true },
+    ];
+    const support = { id: 'support', name: 'Support', prefix: 'support/', from: 'tag', into: [], tag: false, custom: true };
+    const finishing = { kind: 'merge', from: 'release/0.3.0', into: 'develop', flow: { branch: 'release/0.3.0', step: 2, total: 4 } };
+    return { history: make(labels), onFeature: make(withHead('feature/login-page'), 'feature/login-page'), merged: make(merged), kinds, support, finishing, behind: 2 };
+  })();
+
   const stashed = (() => {
     const entries = [
       { message: `WIP on main: ${commits[0].id} ${commits[0].subject}`, author: 'Alex Martin', date: '2026-11-04 11:02', base: 0, graph: [0, 1, 'O0'] },
@@ -1862,7 +1893,7 @@ const Sample = (() => {
   const pulls = { list: pullList, badges: pullBadges, pulled, shown: shownPull, details: pullDetails, failing: failingPull, failingDetails, fork: forkPull, forkDetails, mergedSha: '5d1c2e9' };
 
   return {
-    history, tracked, stashed, collapsed, changes, partlyStaged, draft, lastCommit, commitDetails, commitFileDiff, fileHistory, fileDiff, stagedHunkDiff, partlyStagedDiff, selectedLines, tabs,
+    history, tracked, flowed, stashed, collapsed, changes, partlyStaged, draft, lastCommit, commitDetails, commitFileDiff, fileHistory, fileDiff, stagedHunkDiff, partlyStagedDiff, selectedLines, tabs,
     pickedLine, pickedApart, pickedHead,
     starfall, assets, slimeDiff, crownIcon, introDiff, themeDiff, modelDiff,
     unity,

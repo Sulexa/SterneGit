@@ -185,6 +185,29 @@ const Screens = (() => {
 
   const notice = (kind, message, title) => `<div class="toasts">${C.Notification({ kind, message, title })}</div>`;
 
+  const { flowed } = Sample;
+  const flowRef = (name, view = flowed.history) => view.refs.find((label) => label.name === name);
+  const flowScreen = ({ view = flowed.history, overlays = '', flow = { open: false }, operation, conflicts = 0 }) =>
+    C.SterneGit({
+      topBar: C.TopBar({ repository: history.name, head: view.head }),
+      tabStrip: tabStrip(),
+      overlays,
+      body: C.RepoView({
+        toolbar: C.RepoToolbar({ flow, unavailable: operation ? busyDuringOperation : ['pop'] }),
+        operation: operation ? C.OperationBar({ operation, conflicts }) : '',
+        expanded: Boolean(operation),
+        left: C.RefsList({ refs: view.refs, selectedRow: null, collapsed: [] }),
+        middle: operation
+          ? C.FileDiffPanel({ diff: { ...statusConflicts, labels: { current: 'HEAD', incoming: operation.from } }, expanded: true, filePosition: [1, 2] })
+          : C.HistoryList({ history: view, selectedRow: null }),
+        right: operation ? C.ChangesList({ changes: rebaseChanges, open: { side: 'conflicted', path: statusConflicts.change.path }, operation }) : C.Hint({ message: Texts.selectCommit }),
+        status: C.RepoStatusBar({ summary: historySummary(view) }),
+      }),
+    });
+  const flowMenuAt = { left: 738, top: 112 };
+  const releaseTargets = flowed.kinds[1].into;
+  const hotfixTargets = [{ branch: 'main', mode: 'merge-commit' }, { branch: 'release/0.3.0', mode: 'merge-commit', instead: 'develop' }];
+
   const rebaseView = ({ middle, changes, open, conflicts, expanded = false }) =>
     C.SterneGit({
       topBar: C.TopBar({ repository: rebasing.name, head: rebasing.head }),
@@ -1326,6 +1349,117 @@ const Screens = (() => {
           tabStrip: tabStrip(),
           body: commitSelected(),
           overlays: C.BranchMenu({ label: ref('feature/blame'), current: history.head, left: 92, top: 188, hot: Texts.merge('feature/blame', history.head), merge: 'merge-commit' }),
+        }),
+    },
+    {
+      id: 'flow-not-set-up',
+      title: 'Flow: not set up yet (planned)',
+      about: "Flow ▾ sits after Branch in the header. In a repository whose git config has no gitflow.branch.develop, it offers only Set up flow…. A repository already set up for git-flow, by SterneGit or by another tool, skips this: its gitflow keys are read as they are.",
+      source: 'src/repo/mod.rs',
+      render: () => flowScreen({ view: { ...history, refs: history.refs }, flow: { open: true }, overlays: C.FlowMenu({ set: false, ...flowMenuAt, hot: FlowTexts.setUp }) }),
+    },
+    {
+      id: 'flow-set-up',
+      title: 'Set up flow (planned)',
+      about: "Set up flow is filled from the git-flow preset: Main is the default branch, Develop is develop, the tag prefix is v, and the kinds are Feature, Release and Hotfix with their usual bases and targets. develop doesn't exist here, so the dialog says it will be made from main and pushed to origin. Each kind row shows its prefix, where it starts and where it finishes; clicking one opens its fields. The git-flow kinds carry a lock: they can be changed, not removed. Set up flow writes gitflow.branch.*, gitflow.prefix.* and only the sternegit-flow.* keys that differ from the preset.",
+      source: 'src/repo/mod.rs',
+      render: () => flowScreen({ view: { ...history, refs: history.refs }, overlays: C.FlowSettingsDialog({ setup: true, developExists: false, kinds: flowed.kinds }) }),
+    },
+    {
+      id: 'flow-settings',
+      title: 'Flow settings with a kind opened (planned)',
+      about: "Flow settings is the same dialog once a flow exists. Here Hotfix is open: it starts from main and finishes into main, then develop, each with its merge mode, the default for this kind's finishes. Its develop target goes into the open release branch instead when there is one. Tag when it finishes uses the tag prefix and the branch suffix. Add kind makes a kind of your own, such as Support, which starts from a tag and has no target, so it has Start and no Finish; Remove only removes kinds you added.",
+      source: 'src/repo/mod.rs',
+      render: () => flowScreen({ overlays: C.FlowSettingsDialog({ kinds: [...flowed.kinds, flowed.support], open: 'hotfix' }) }),
+    },
+    {
+      id: 'flow-menu',
+      title: 'Flow menu (planned)',
+      about: "With a flow, Flow ▾ offers Start…, Finish for the checked-out branch when it is a flow branch with a target, and Flow settings…. Here feature/login-page is checked out, so Finish feature feature/login-page… is offered; on develop, the item says the checked-out branch has no finish and is disabled.",
+      source: 'src/repo/mod.rs',
+      render: () => flowScreen({ view: flowed.onFeature, flow: { open: true }, overlays: C.FlowMenu({ head: 'feature/login-page', kinds: flowed.kinds, ...flowMenuAt, hot: FlowTexts.finish('Feature', 'feature/login-page') }) }),
+    },
+    {
+      id: 'flow-start',
+      title: 'Start a feature (planned)',
+      about: "Start… asks for the kind and the name after the prefix, which shows in the field. From is set by the kind, so it can't be changed here. The dialog fetches origin as it opens and stays usable meanwhile; origin/develop turned out to have two commits develop lacks, so Update develop first is ticked: it fast-forwards develop before branching. The name is checked as the New branch dialog checks it. Start feature creates feature/login-page from develop and checks it out.",
+      source: 'src/repo/branch_dialog.rs',
+      render: () => flowScreen({ overlays: C.FlowStartDialog({ kinds: flowed.kinds, name: 'login-page', behind: flowed.behind }) }),
+    },
+    {
+      id: 'flow-start-fetching',
+      title: 'Start a release while fetching (planned)',
+      about: 'While the fetch runs, the nodding tern sits beside From. The name can be typed meanwhile; Start release waits for the fetch only if it is pressed before the fetch ends.',
+      source: 'src/repo/branch_dialog.rs',
+      render: () => flowScreen({ overlays: C.FlowStartDialog({ kinds: flowed.kinds, kind: 'release', name: '0.3.0', fetching: true }) }),
+    },
+    {
+      id: 'flow-branch-menu-base',
+      title: 'Right-click on develop (planned)',
+      about: "A branch that some kind starts from offers Start … from it at the top of its BranchMenu, one item per kind. They open the Start dialog with the kind set.",
+      source: 'src/repo/branch_menu.rs',
+      render: () =>
+        flowScreen({
+          overlays: C.BranchMenu({ label: flowRef('develop'), current: 'develop', left: 150, top: 158, hot: FlowTexts.startKind('Feature', 'develop'), flow: [FlowTexts.startKind('Feature', 'develop'), FlowTexts.startKind('Release', 'develop')] }),
+        }),
+    },
+    {
+      id: 'flow-branch-menu-finish',
+      title: 'Right-click on a feature branch (planned)',
+      about: 'A flow branch with a target offers Finish at the top of its BranchMenu, checked out or not: the finish checks out each target in turn.',
+      source: 'src/repo/branch_menu.rs',
+      render: () =>
+        flowScreen({
+          overlays: C.BranchMenu({ label: flowRef('feature/blame'), current: 'develop', left: 150, top: 222, hot: FlowTexts.finish('Feature', 'feature/blame'), flow: [FlowTexts.finish('Feature', 'feature/blame')] }),
+        }),
+    },
+    {
+      id: 'flow-finish-feature',
+      title: 'Finish a feature (planned)',
+      about: "Finish lists its steps. A feature has one: merge into develop, with the kind's merge mode, which can be changed for this finish only. Delete feature/blame here and on origin, and Push develop, are ticked as they were last left for features. Uncommitted changes are set aside and brought back afterwards, as Merge does. When it is done, develop is checked out. No hosting account covers this remote, so there is no pull request choice.",
+      source: 'src/repo/branch_menu.rs',
+      render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'feature/blame', kind: 'Feature', targets: flowed.kinds[0].into }) }),
+    },
+    {
+      id: 'flow-finish-release',
+      title: 'Finish a release (planned)',
+      about: "A release merges into main, then tags main's new tip, then merges into develop. The tag is the tag prefix and the branch suffix, v0.3.0, annotated with Release 0.3.0; both can be edited. With a GitHub account for origin, Merge here and Open a pull request into main are offered on top; Merge here is picked.",
+      source: 'src/repo/branch_menu.rs',
+      render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: releaseTargets, tag: 'v0.3.0', message: 'Release 0.3.0', pull: true }) }),
+    },
+    {
+      id: 'flow-finish-release-pull',
+      title: 'Finish a release with a pull request (planned)',
+      about: "Open a pull request into main pushes release/0.3.0 and opens the Create pull request form with main as its target. The rest of the plan, the tag, the merge into develop and the deletion, is kept in the repository's git config until the pull request is merged.",
+      source: 'src/repo/pulls/create.rs',
+      render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: releaseTargets, tag: 'v0.3.0', message: 'Release 0.3.0', pull: true, via: 'pull' }) }),
+    },
+    {
+      id: 'flow-finish-hotfix',
+      title: 'Finish a hotfix while a release is open (planned)',
+      about: "A hotfix goes into main and is tagged, then into develop, unless one release branch is open: then its second merge goes into that release, which brings it to develop when it finishes. The step says so and Into develop instead switches it back.",
+      source: 'src/repo/branch_menu.rs',
+      render: () =>
+        flowScreen({
+          overlays: C.FlowFinishDialog({ branch: 'hotfix/0.2.1', kind: 'Hotfix', targets: hotfixTargets, tag: 'v0.2.1', message: 'Hotfix 0.2.1', note: FlowTexts.openRelease('release/0.3.0', 'develop') }),
+        }),
+    },
+    {
+      id: 'flow-finish-conflict',
+      title: 'Finish stopped on a conflict (planned)',
+      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
+      source: 'src/repo/operation.rs',
+      render: () => flowScreen({ operation: flowed.finishing, conflicts: rebaseChanges.conflicted.length }),
+    },
+    {
+      id: 'flow-pull-merged',
+      title: 'Release pull request merged (planned)',
+      about: "After a fetch, SterneGit asks the connector about pull requests a finish waits for, so a squash or rebase merge on the server counts too. Pull request #42 was merged into main, so release/0.3.0's row says merged, with the pull request's number (hovering names main), and its BranchMenu offers the rest at the top: pull main, tag it v0.3.0, merge into develop and delete. A pull request closed without merging drops the saved plan.",
+      source: 'src/repo/refs_list.rs',
+      render: () =>
+        flowScreen({
+          view: flowed.merged,
+          overlays: C.BranchMenu({ label: flowRef('release/0.3.0', flowed.merged), current: 'develop', left: 196, top: 446, hot: FlowTexts.finishRest('Release', '0.3.0'), flow: [FlowTexts.finishRest('Release', '0.3.0')] }),
         }),
     },
     {

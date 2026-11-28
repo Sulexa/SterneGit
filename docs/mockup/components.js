@@ -250,6 +250,69 @@ const OperationTexts = {
   noConflicts: 'No conflicts left',
 };
 
+const FlowTexts = {
+  button: 'Flow',
+  buttonTooltip: 'Start and finish feature, release and hotfix branches',
+  setUp: 'Set up flow…',
+  settings: 'Flow settings…',
+  start: 'Start…',
+  startKind: (kind, base) => `Start ${kind.toLowerCase()} from ${base}…`,
+  finish: (kind, branch) => `Finish ${kind.toLowerCase()} ${branch}…`,
+  finishRest: (kind, suffix) => `Finish ${kind.toLowerCase()} ${suffix} (tag, the other targets, delete)`,
+  noFinish: 'The checked-out branch has no finish',
+  setUpTitle: 'Set up flow',
+  settingsTitle: 'Flow settings',
+  setUpAbout: 'Pick the main and develop branches and the kinds of branches you start from them. It is saved in this repository’s git config, in the gitflow keys other tools read too.',
+  settingsAbout: 'Saved in this repository’s git config: gitflow.* for main, develop and the git-flow prefixes, sternegit-flow.* for the rest.',
+  main: 'Main',
+  develop: 'Develop',
+  developMade: (main, remote) => `develop doesn’t exist yet: it will be made from ${main}${remote ? ` and pushed to ${remote}` : ''}.`,
+  tagPrefix: 'Tag prefix',
+  tagPrefixHint: 'release/1.4.0 is tagged v1.4.0',
+  kinds: 'Kinds',
+  kindName: 'Name',
+  prefix: 'Prefix',
+  from: 'Starts from',
+  into: 'Finishes into',
+  nothing: 'no finish',
+  addTarget: 'Add a target',
+  addKind: 'Add kind',
+  remove: 'Remove',
+  tagOnFinish: 'Tag when it finishes',
+  openFirst: (kind, branch) => `Into the open ${kind.toLowerCase()} branch instead of ${branch}, when there is one`,
+  presetKind: 'A git-flow kind: it can be changed, not removed',
+  save: 'Save',
+  setUpButton: 'Set up flow',
+  startTitle: 'Start a branch',
+  startAbout: 'The new branch starts from its kind’s base and is checked out.',
+  kind: 'Kind',
+  name: 'Name',
+  namePlaceholder: 'login-page',
+  fromHint: (base) => `Set by the kind. Change it in Flow settings.`,
+  fetching: 'Fetching origin…',
+  updateFirst: (base, upstream, n) => `Update ${base} first: ${upstream} has ${counted(n, 'commit', 'commits')} it lacks`,
+  startButton: (kind) => `Start ${kind.toLowerCase()}`,
+  finishTitle: (kind, branch) => `Finish ${kind.toLowerCase()} ${branch}`,
+  finishAbout: (branch) => `Runs these steps in order. If a merge stops on a conflict, resolve it and Continue: the rest carries on.`,
+  mergeHere: 'Merge here',
+  openPull: (target) => `Open a pull request into ${target}`,
+  mergeInto: (target) => `Merge into ${target}`,
+  instead: (branch) => `Into ${branch} instead`,
+  openRelease: (release, develop) => `${release} is open, so the fix goes there; it reaches ${develop} when the release finishes.`,
+  tag: 'Tag',
+  tagMessage: 'Message',
+  deleteBranch: (branch, remote) => `Delete ${branch} here${remote ? ` and on ${remote}` : ''}`,
+  pushAll: (targets, tag) => `Push ${targets.join(' and ')}${tag ? ` and ${tag}` : ''}`,
+  pullSteps: (branch, target) => `Push ${branch} and open a pull request into ${target}`,
+  pullLater: (rest) => `Once it is merged, SterneGit offers the rest here: ${rest}.`,
+  finishButton: (kind) => `Finish ${kind.toLowerCase()}`,
+  pullButton: 'Push and open pull request',
+  finishing: (op) => `Finishing ${op.branch}`,
+  finishingStep: (op) => `step ${op.step} of ${op.total}`,
+  mergedInto: () => 'merged',
+  mergedTooltip: (number, target) => `Pull request #${number} was merged into ${target}: finish the rest from this branch’s menu`,
+};
+
 const lineCount = (n) => counted(n, 'line', 'lines');
 
 const PartLabels = {
@@ -1731,13 +1794,14 @@ function mergeModeItems(merge) {
   return { items: menuGroups(MergeModes.map((group) => group.map(item))), open: Boolean(merge), hot: merge && Texts.mergeModes[merge] };
 }
 
-function branchMenuItems({ label, current, mode = 'merge', pull, merge }) {
+function branchMenuItems({ label, current, mode = 'merge', pull, merge, flow }) {
   const remote = label.kind === 'remote' && remoteParts(label.name);
   const checkedOut = Boolean(label.head);
   const elsewhere = label.worktree;
   const taken = checkedOut || elsewhere || (remote && remote.branch === current);
   const item = (text) => [text, ''];
   const groups = [
+    flow && flow.map(item),
     !checkedOut && [item(elsewhere ? WorktreeTexts.openWorktree(elsewhere) : Texts.checkOut(remote ? remote.branch : label.name))],
     !remote && [item(checkedOut ? Texts.pullWithMode(pullMode(mode).label) : Texts.pullFastForward), item(Texts.push)],
     pull && [item(pull === 'create' ? PullTexts.createItem : PullTexts.showItem(pull.number))],
@@ -1906,7 +1970,7 @@ const C = {
     return `<span data-c="Checkbox" class="checkbox${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}"${title}><span class="box">${checked ? icon('check', 'xs') : ''}</span><span>${esc(label)}</span></span>`;
   },
 
-  Input({ value = '', placeholder = '', lines = 1, focused = false, disabled = false, prefix, mono = false }) {
+  Input({ value = '', placeholder = '', lines = 1, focused = false, disabled = false, prefix, before, mono = false }) {
     const multiLine = lines > 1;
     const classes = ['input', multiLine && 'multi-line', focused && 'focused', disabled && 'disabled', prefix && 'with-prefix'].filter(Boolean).join(' ');
     const height = multiLine ? ` style="height:${lines * 20 + 17}px"` : '';
@@ -1915,7 +1979,8 @@ const C = {
       ? `<span class="${multiLine ? 'fill' : 'ellipsis'}${mono ? ' mono' : ''}">${esc(value)}${caret}</span>`
       : `${caret}<span class="placeholder">${esc(placeholder)}</span>`;
     const lead = prefix ? `<span class="prefix">${icon(prefix, 'sm')}</span>` : '';
-    return `<div data-c="Input" class="${classes}"${height}>${lead}${text}</div>`;
+    const fixed = before ? `<span class="none muted before">${esc(before)}</span>` : '';
+    return `<div data-c="Input" class="${classes}"${height}>${lead}${fixed}${text}</div>`;
   },
 
   NoddingLogo() {
@@ -2090,8 +2155,9 @@ const C = {
   RefRow({ label, name = label.name, depth = 0, selected = false, color = LaneColors[0] }) {
     const apart = label.ahead || label.behind || label.rewritten ? C.AheadBehind(label) : '';
     const pull = label.pull ? pullChip(label.pull) : '';
+    const flowNote = label.flowMerged ? `<span class="none xs flow-note" title="${esc(FlowTexts.mergedTooltip(label.pull.number, label.flowMerged))}">${esc(FlowTexts.mergedInto(label.flowMerged))}</span>` : '';
     const elsewhere = label.worktree ? `<span class="none h" title="${esc(WorktreeTexts.elsewhere(label.worktree))}">${icon('folder-git', 'xs', 'var(--muted)')}</span>` : '';
-    const content = `<div class="h fill tree-row" style="padding-left:${depth * TreeIndent}px">${twisty(null)}${icon(label.detached ? RefIcons.detached : TreeIcons[label.kind].ref, 'sm', label.head ? 'var(--c)' : 'var(--muted)')}<div class="fill ellipsis sm${label.head ? ' semibold' : ''}">${esc(name)}</div>${pull}${apart}${elsewhere}</div>`;
+    const content = `<div class="h fill tree-row" style="padding-left:${depth * TreeIndent}px">${twisty(null)}${icon(label.detached ? RefIcons.detached : TreeIcons[label.kind].ref, 'sm', label.head ? 'var(--c)' : 'var(--muted)')}<div class="fill ellipsis sm${label.head ? ' semibold' : ''}">${esc(name)}</div>${flowNote}${pull}${apart}${elsewhere}</div>`;
     return C.ListRow({ content, selected, name: 'RefRow', extraClass: label.head ? 'head-row' : '', style: label.head ? `--c:${color}` : '' });
   },
 
@@ -3540,13 +3606,14 @@ const C = {
     return `<div data-c="PullModeMenu" data-base="PopupMenu" class="menu pull-modes sm" style="left:${left}px;top:${top}px"><div class="heading">Pull mode</div>${rows}</div>`;
   },
 
-  RepoToolbar({ ready = true, running, unavailable = ['pop'], mode = 'merge', menuOpen = false, finding = false } = {}) {
+  RepoToolbar({ ready = true, running, unavailable = ['pop'], mode = 'merge', menuOpen = false, finding = false, flow } = {}) {
     const disabled = (key) => !ready || (running ? running !== key : unavailable.includes(key));
     const render = (button) =>
       button.key === 'pull'
         ? C.PullButton({ mode, disabled: disabled('pull'), loading: running === 'pull', menuOpen, ready })
         : C.ToolbarButton({ ...button, disabled: disabled(button.key), loading: running === button.key });
     const groups = ToolbarGroups.map((group) => `<div class="group">${group.map(render).join('')}</div>`);
+    if (flow) groups.splice(2, 0, `<div class="group">${C.FlowButton({ open: flow.open, disabled: !ready })}</div>`);
     const find = C.ToolbarButton({ label: 'Find', icon: 'search', disabled: !ready, tooltip: FindTexts.open }).replace('toolbar-button', `toolbar-button${finding ? ' selected' : ''}`);
     return `<div data-c="RepoToolbar" class="repo-toolbar">${groups.join('<div class="separator"></div>')}<div class="find-button">${find}</div></div>`;
   },
@@ -3562,7 +3629,8 @@ const C = {
     const stuck = conflicts > 0;
     const glyph = stuck ? icon('triangle-alert', 'md', 'var(--yellow)') : icon('circle-check', 'md', 'var(--green)');
     const stopped = operation.commit ? `<span class="mono muted">${esc(operation.commit.id)}</span><span class="ellipsis">${esc(operation.commit.subject)}</span>` : '';
-    const step = operation.total ? `<span class="muted">Commit ${operation.step} of ${operation.total}</span>${stopped}` : stopped;
+    const commitStep = operation.total ? `<span class="muted">Commit ${operation.step} of ${operation.total}</span>${stopped}` : stopped;
+    const step = operation.flow ? `<span class="flow-step">${esc(FlowTexts.finishing(operation.flow))}, ${esc(FlowTexts.finishingStep(operation.flow))}</span>${commitStep}` : commitStep;
     const state = stuck
       ? `<span class="conflict-count">${esc(counted(conflicts, 'conflicted file', 'conflicted files'))}</span>`
       : `<span class="resolved">${esc(OperationTexts.noConflicts)}</span>`;
@@ -3587,8 +3655,8 @@ const C = {
     );
   },
 
-  BranchMenu({ label, current, mode, left = 0, top = 0, hot, pull, merge }) {
-    return C.Menu({ items: branchMenuItems({ label, current, mode, pull, merge }), left, top, hot, name: 'BranchMenu' });
+  BranchMenu({ label, current, mode, left = 0, top = 0, hot, pull, merge, flow }) {
+    return C.Menu({ items: branchMenuItems({ label, current, mode, pull, merge, flow }), left, top, hot, name: 'BranchMenu' });
   },
 
   WorktreeMenu({ tree, here = false, left = 0, top = 0, hot }) {
@@ -3770,6 +3838,121 @@ const C = {
     const primary = checkedOut ? C.Button({ label: action, variant: 'primary', size: 'md' }) : '';
     const buttons = C.Button({ label: 'Cancel', size: 'md' }) + primary;
     return `<div class="overlay"><div data-c="RewrittenDialog" data-base="AlertDialog" class="dialog"><div class="base semibold">${esc(Texts.rewrittenTitle(upstream))}</div><div class="sm muted">${esc(description)}</div><div class="footer stretch">${buttons}</div></div></div>`;
+  },
+
+  FlowButton({ open = false, disabled = false }) {
+    const classes = ['btn', 'ghost', 'toolbar-button', 'flow-button', open && 'selected', disabled && 'disabled'].filter(Boolean).join(' ');
+    return `<span data-c="FlowButton" data-base="Button" class="${classes}" title="${esc(FlowTexts.buttonTooltip)}">${icon('git-merge', 'md')}<span class="h" style="gap:2px">${esc(FlowTexts.button)}${icon('chevron-down', 'xs')}</span></span>`;
+  },
+
+  FlowMenu({ set = true, head, kinds = [], left = 0, top = 0, hot }) {
+    const item = (text) => [text, ''];
+    const headKind = head && kinds.find((kind) => head.startsWith(kind.prefix));
+    const items = set
+      ? menuGroups([
+          [item(FlowTexts.start)],
+          [item(headKind && headKind.into.length ? FlowTexts.finish(headKind.name, head) : FlowTexts.noFinish)],
+          [item(FlowTexts.settings)],
+        ])
+      : [item(FlowTexts.setUp)];
+    return C.Menu({ items, left, top, hot, name: 'FlowMenu' });
+  },
+
+  FlowSettingsDialog({ setup = false, main = 'main', develop = 'develop', developExists = true, remote = 'origin', tagPrefix = 'v', kinds, open }) {
+    const lead = `<span class="prefix">${icon('git-branch', 'sm', 'var(--muted)')}</span>`;
+    const branches =
+      `<div class="h" style="gap:12px;align-items:flex-start">` +
+      `<div class="fill v">${formField({ label: FlowTexts.main, control: C.Select({ value: main, lead }) })}</div>` +
+      `<div class="fill v">${formField({ label: FlowTexts.develop, control: C.Select({ value: develop, lead }), hint: developExists ? '' : FlowTexts.developMade(main, remote) })}</div>` +
+      `<div class="v none" style="width:120px">${formField({ label: FlowTexts.tagPrefix, control: C.Input({ value: tagPrefix }) })}</div>` +
+      `</div>`;
+    const where = (kind) => (kind.from === 'tag' ? 'a tag' : kind.from);
+    const targets = (kind) => (kind.into.length ? `into ${kind.into.map((target) => target.branch).join(', then ')}` : FlowTexts.nothing);
+    const opened = (kind) => {
+      const intoRows = kind.into
+        .map((target) => {
+          const extra = target.openFirst ? `<div class="flow-open-first">${C.Checkbox({ label: FlowTexts.openFirst(target.openFirst, target.branch), checked: true })}</div>` : '';
+          return `<div class="v"><div class="h flow-target"><div class="fill">${C.Select({ value: target.branch, lead })}</div><div class="none" style="width:210px">${C.Select({ value: Texts.mergeModes[target.mode] })}</div>${C.Button({ icon: 'close', variant: 'ghost', size: 'sm' })}</div>${extra}</div>`;
+        })
+        .join('');
+      const add = `<div class="h">${C.Button({ label: FlowTexts.addTarget, icon: 'plus', variant: 'ghost', size: 'sm' })}</div>`;
+      return (
+        `<div class="v flow-kind-fields">` +
+        `<div class="h" style="gap:12px;align-items:flex-start">` +
+        `<div class="fill v">${formField({ label: FlowTexts.kindName, control: C.Input({ value: kind.name }) })}</div>` +
+        `<div class="fill v">${formField({ label: FlowTexts.prefix, control: C.Input({ value: kind.prefix, mono: true }) })}</div>` +
+        `<div class="fill v">${formField({ label: FlowTexts.from, control: C.Select({ value: where(kind), lead }) })}</div>` +
+        `</div>` +
+        formField({ label: FlowTexts.into, control: `<div class="v" style="gap:6px">${intoRows}${add}</div>` }) +
+        `<div class="h">${C.Checkbox({ label: FlowTexts.tagOnFinish, checked: kind.tag })}</div>` +
+        `</div>`
+      );
+    };
+    const rows = kinds
+      .map((kind) => {
+        const here = kind.id === open;
+        const row =
+          `<div class="h flow-kind-row${here ? ' open' : ''}">${twisty(here)}<span class="sm semibold flow-kind-name">${esc(kind.name)}</span>` +
+          `<span class="mono xs flow-kind-prefix">${esc(kind.prefix)}</span><span class="fill ellipsis xs muted">${esc(`from ${where(kind)} · ${targets(kind)}`)}</span>` +
+          (kind.custom ? '' : `<span class="none h" title="${esc(FlowTexts.presetKind)}">${icon('lock', 'xs', 'var(--muted)')}</span>`) +
+          `</div>`;
+        return row + (here ? opened(kind) : '');
+      })
+      .join('');
+    const openKind = kinds.find((kind) => kind.id === open);
+    const listActions = `<div class="h flow-kind-actions">${C.Button({ label: FlowTexts.addKind, icon: 'plus', variant: 'ghost', size: 'sm' })}${C.Button({ label: FlowTexts.remove, icon: 'trash-2', variant: 'ghost', size: 'sm', disabled: !openKind || !openKind.custom })}</div>`;
+    const list = formField({ label: FlowTexts.kinds, control: `<div class="v flow-kinds">${rows}</div>${listActions}` });
+    const body = `<div class="form">${branches}${list}</div>`;
+    const buttons = C.Button({ label: 'Cancel', size: 'md' }) + C.Button({ label: setup ? FlowTexts.setUpButton : FlowTexts.save, variant: 'primary', size: 'md' });
+    return dialogShell({ name: 'FlowSettingsDialog', title: setup ? FlowTexts.setUpTitle : FlowTexts.settingsTitle, description: setup ? FlowTexts.setUpAbout : FlowTexts.settingsAbout, body, buttons, size: 'flow' });
+  },
+
+  FlowStartDialog({ kinds, kind = 'feature', name = '', problem, fetching = false, behind = 0, update = true }) {
+    const picked = kinds.find((each) => each.id === kind);
+    const radios = `<div class="h radios">${kinds.map((each) => C.Radio({ label: each.name, checked: each.id === kind })).join('')}</div>`;
+    const nameField = formField({ label: FlowTexts.name, control: C.Input({ value: name, placeholder: FlowTexts.namePlaceholder, before: picked.prefix, focused: true, mono: false }), problem });
+    const base = picked.from === 'tag' ? 'a tag' : picked.from;
+    const from = C.Select({ value: base, lead: `<span class="prefix">${icon('git-branch', 'sm', 'var(--muted)')}</span>`, disabled: true });
+    const status = fetching ? `<div class="h xs muted flow-fetching">${C.NoddingLogo()}<span>${esc(FlowTexts.fetching)}</span></div>` : '';
+    const fromField = formField({ label: FlowTexts.from, control: from, hint: FlowTexts.fromHint(base), extra: status });
+    const updateBox = behind ? `<div class="h">${C.Checkbox({ label: FlowTexts.updateFirst(base, `origin/${base}`, behind), checked: update })}</div>` : '';
+    const body = `<div class="form">${formField({ label: FlowTexts.kind, control: radios })}${nameField}${fromField}${updateBox}</div>`;
+    const buttons = C.Button({ label: 'Cancel', size: 'md' }) + C.Button({ label: FlowTexts.startButton(picked.name), icon: 'git-branch-plus', variant: 'primary', size: 'md', disabled: !name || Boolean(problem) });
+    return dialogShell({ name: 'FlowStartDialog', title: FlowTexts.startTitle, description: FlowTexts.startAbout, body, buttons, size: 'wider' });
+  },
+
+  FlowFinishDialog({ branch, kind, targets, tag, message = '', remote = 'origin', pull = false, via = 'here', note, remove = true, push = true }) {
+    const choice = pull ? `<div class="h radios">${C.Radio({ label: FlowTexts.mergeHere, checked: via === 'here' })}${C.Radio({ label: FlowTexts.openPull(targets[0].branch), checked: via === 'pull' })}</div>` : '';
+    const number = (n) => `<span class="none flow-step-number xs">${n}</span>`;
+    const stepRow = (n, content) => `<div class="h flow-step-row">${number(n)}<div class="fill v" style="gap:6px">${content}</div></div>`;
+    let steps;
+    if (via === 'pull') {
+      const rest = [tag && `tag ${tag}`, ...targets.slice(1).map((target) => `merge into ${target.branch}`), remove && `delete ${branch}`].filter(Boolean).join(', ');
+      steps =
+        stepRow(1, `<div class="sm">${esc(FlowTexts.pullSteps(branch, targets[0].branch))}</div>`) +
+        stepRow(2, `<div class="sm muted">${esc(FlowTexts.pullLater(rest))}</div>`);
+    } else {
+      const merges = targets.map((target, ix) => {
+        const head = `<div class="h flow-target"><span class="fill sm">${esc(FlowTexts.mergeInto(target.branch))}</span><div class="none" style="width:220px">${C.Select({ value: Texts.mergeModes[target.mode] })}</div></div>`;
+        const extra = target.instead ? `<div class="h flow-instead"><span class="fill xs muted">${esc(note)}</span>${C.Button({ label: FlowTexts.instead(target.instead), variant: 'ghost', size: 'sm' })}</div>` : '';
+        return stepRow(ix + 1, head + extra);
+      });
+      const tagStep = tag
+        ? stepRow(
+            targets.length + 1,
+            `<div class="h" style="gap:12px;align-items:flex-start"><div class="v none" style="width:150px">${formField({ label: FlowTexts.tag, control: C.Input({ value: tag }) })}</div><div class="fill v">${formField({ label: FlowTexts.tagMessage, control: C.Input({ value: message }) })}</div></div>`,
+          )
+        : '';
+      steps = merges.join('') + tagStep;
+    }
+    const boxes =
+      `<div class="v" style="gap:8px">` +
+      C.Checkbox({ label: FlowTexts.deleteBranch(branch, remote), checked: remove }) +
+      (via === 'here' ? C.Checkbox({ label: FlowTexts.pushAll(targets.map((target) => target.branch), tag), checked: push }) : '') +
+      `</div>`;
+    const body = `<div class="form">${choice}<div class="v flow-steps">${steps}</div>${boxes}</div>`;
+    const buttons = C.Button({ label: 'Cancel', size: 'md' }) + C.Button({ label: via === 'pull' ? FlowTexts.pullButton : FlowTexts.finishButton(kind), icon: via === 'pull' ? 'git-pull-request' : 'git-merge', variant: 'primary', size: 'md' });
+    return dialogShell({ name: 'FlowFinishDialog', title: FlowTexts.finishTitle(kind, branch), description: FlowTexts.finishAbout(branch), body, buttons, size: 'wider' });
   },
 
   BranchDialog({ head, from, value = '', problem }) {

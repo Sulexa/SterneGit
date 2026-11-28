@@ -680,6 +680,57 @@ const Catalog = (() => {
           ],
         },
         {
+          name: 'FlowButton',
+          code: 'repo::flow::FlowButton (planned)',
+          source: 'src/repo/mod.rs',
+          about: 'Flow ▾ in the RepoToolbar, after Branch. Opens the FlowMenu.',
+          variants: [
+            ['Closed', () => C.FlowButton({}), { w: 120 }],
+            ['Open', () => C.FlowButton({ open: true }), { w: 120 }],
+          ],
+        },
+        {
+          name: 'FlowMenu',
+          code: 'repo::flow::FlowMenu (planned)',
+          source: 'src/repo/mod.rs',
+          about: 'Set up flow… alone when the repository has no flow; otherwise Start…, Finish for the checked-out flow branch, and Flow settings….',
+          variants: [
+            ['No flow yet', () => menuFrame(C.FlowMenu({ set: false }), 240)],
+            ['On a feature branch', () => menuFrame(C.FlowMenu({ head: 'feature/login-page', kinds: Sample.flowed.kinds }), 320)],
+          ],
+        },
+        {
+          name: 'FlowSettingsDialog',
+          code: 'repo::flow::FlowSettingsDialog (planned)',
+          source: 'src/repo/mod.rs',
+          about: 'Set up flow and Flow settings: main and develop, the tag prefix, and the kinds with their prefix, base, targets and merge modes.',
+          variants: [
+            ['Set up', () => bigDialog(C.FlowSettingsDialog({ setup: true, developExists: false, kinds: Sample.flowed.kinds }), 560, 760)],
+            ['A kind opened', () => bigDialog(C.FlowSettingsDialog({ kinds: [...Sample.flowed.kinds, Sample.flowed.support], open: 'release' }), 760, 760)],
+          ],
+        },
+        {
+          name: 'FlowStartDialog',
+          code: 'repo::flow::FlowStartDialog (planned)',
+          source: 'src/repo/branch_dialog.rs',
+          about: 'Kind, the name after the prefix, the base set by the kind, and Update first when the base is behind its upstream.',
+          variants: [
+            ['Behind its upstream', () => bigDialog(C.FlowStartDialog({ kinds: Sample.flowed.kinds, name: 'login-page', behind: 2 }), 460, 640)],
+            ['Fetching', () => bigDialog(C.FlowStartDialog({ kinds: Sample.flowed.kinds, kind: 'release', name: '0.3.0', fetching: true }), 420, 640)],
+          ],
+        },
+        {
+          name: 'FlowFinishDialog',
+          code: 'repo::flow::FlowFinishDialog (planned)',
+          source: 'src/repo/branch_menu.rs',
+          about: 'The steps of a finish: each merge with its mode, the tag, then Delete and Push; with a hosting account, Merge here or Open a pull request into the first target.',
+          variants: [
+            ['Feature', () => bigDialog(C.FlowFinishDialog({ branch: 'feature/blame', kind: 'Feature', targets: Sample.flowed.kinds[0].into }), 360, 640)],
+            ['Release', () => bigDialog(C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: Sample.flowed.kinds[1].into, tag: 'v0.3.0', message: 'Release 0.3.0', pull: true }), 520, 640)],
+            ['Release by pull request', () => bigDialog(C.FlowFinishDialog({ branch: 'release/0.3.0', kind: 'Release', targets: Sample.flowed.kinds[1].into, tag: 'v0.3.0', pull: true, via: 'pull' }), 380, 640)],
+          ],
+        },
+        {
           name: 'BranchMenu',
           code: 'repo::branch_menu::BranchMenu',
           source: 'src/repo/branch_menu.rs',
