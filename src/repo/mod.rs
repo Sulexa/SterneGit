@@ -16,6 +16,7 @@ mod fix_preview;
 mod file_menu;
 mod file_tree;
 mod flow_dialog;
+mod flow_start_dialog;
 mod history_list;
 mod hunk_actions;
 mod long_lines;
@@ -103,7 +104,7 @@ use tag_menu::{
     confirm_delete_there as confirm_delete_tag_there, copy_tag_name,
 };
 use stash_menu::{StashAction, StashMenu};
-use branch_menu::{BranchAction, BranchMenu, PullOffers, confirm_delete, copy_branch_name};
+use branch_menu::{BranchAction, BranchMenu, PullOffers, confirm_delete, copy_branch_name, flow_starts};
 use changes_list::{ChangesList, SideFolds, SideScrolls};
 use discard_dialog::{Discarded, confirm_discard, confirm_discard_all};
 use commit_find::CommitFind;
@@ -136,6 +137,7 @@ use toolbar::{RepoToolbar, ToolbarState, notification};
 use worktree_bar::worktree_bar;
 use worktree_dialog::open_worktree_dialog;
 use flow_dialog::open_flow_dialog;
+use flow_start_dialog::open_start_dialog;
 use worktree_menu::{WorktreeAction, WorktreeMenu, confirm_remove, open_lock_dialog};
 use worktrees_panel::open_worktrees_panel;
 
@@ -1801,6 +1803,7 @@ impl RepoView {
                 .map(|label| label.name.clone()),
         )
         .pulls(offers)
+        .flow_starts(flow_starts(repository.flow()))
         .on_action(cx.listener(
             |this, (label, action): &(RefLabel, BranchAction), window, cx| {
                 this.act_on_branch(label.clone(), *action, window, cx)
@@ -1855,6 +1858,7 @@ impl RepoView {
             BranchAction::Delete => confirm_delete(repository, label, window, cx),
             BranchAction::ShowPull(number) => self.select_pull(number, window, cx),
             BranchAction::CreatePull => self.create_pull(label, window, cx),
+            BranchAction::StartFlow(kind) => open_start_dialog(repository, Some(kind), window, cx),
         }
     }
 
@@ -1919,8 +1923,14 @@ impl RepoView {
                 this.repository
                     .update(cx, |repository, cx| repository.choose_pull_mode(*mode, cx))
             }))
-            .on_flow(cx.listener(|this, _: &toolbar::FlowAction, window, cx| {
-                open_flow_dialog(this.repository.clone(), window, cx)
+            .on_flow(cx.listener(|this, action: &toolbar::FlowAction, window, cx| {
+                let repository = this.repository.clone();
+                match action {
+                    toolbar::FlowAction::Start => open_start_dialog(repository, None, window, cx),
+                    toolbar::FlowAction::SetUp | toolbar::FlowAction::Settings => {
+                        open_flow_dialog(repository, window, cx)
+                    }
+                }
             }))
             .on_find(
                 self.is_finding(cx),

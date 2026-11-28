@@ -1381,21 +1381,21 @@ const Screens = (() => {
     },
     {
       id: 'flow-start',
-      title: 'Start a feature (planned)',
+      title: 'Start a feature',
       about: "Start… asks for the kind and the name after the prefix, which shows in the field. From is set by the kind, so it can't be changed here. The dialog fetches origin as it opens and stays usable meanwhile; origin/develop turned out to have two commits develop lacks, so Update develop first is ticked: it fast-forwards develop before branching. The name is checked as the New branch dialog checks it. Start feature creates feature/login-page from develop and checks it out.",
-      source: 'src/repo/branch_dialog.rs',
+      source: 'src/repo/flow_start_dialog.rs',
       render: () => flowScreen({ overlays: C.FlowStartDialog({ kinds: flowed.kinds, name: 'login-page', behind: flowed.behind }) }),
     },
     {
       id: 'flow-start-fetching',
-      title: 'Start a release while fetching (planned)',
-      about: 'While the fetch runs, the nodding tern sits beside From. The name can be typed meanwhile; Start release waits for the fetch only if it is pressed before the fetch ends.',
-      source: 'src/repo/branch_dialog.rs',
+      title: 'Start a release while fetching',
+      about: 'While the fetch runs, the nodding tern sits beside Starts from. The name can be typed meanwhile, and Start release works at once; Update develop first shows up only once the fetch says develop is behind.',
+      source: 'src/repo/flow_start_dialog.rs',
       render: () => flowScreen({ overlays: C.FlowStartDialog({ kinds: flowed.kinds, kind: 'release', name: '0.3.0', fetching: true }) }),
     },
     {
       id: 'flow-branch-menu-base',
-      title: 'Right-click on develop (planned)',
+      title: 'Right-click on develop',
       about: "A branch that some kind starts from offers Start … from it at the top of its BranchMenu, one item per kind. They open the Start dialog with the kind set.",
       source: 'src/repo/branch_menu.rs',
       render: () =>

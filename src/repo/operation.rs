@@ -509,6 +509,13 @@ pub(crate) fn flow_set_up(flow: &crate::flow::Flow, set_up: &crate::git::SetUp) 
     format!("The flow is set up.{}", made.unwrap_or_default()).into()
 }
 
+pub(crate) fn flow_started(name: &str, base: &str, updated: bool) -> SharedString {
+    match updated {
+        true => format!("Updated {base}, then switched to the new branch {name}").into(),
+        false => format!("Switched to the new branch {name}, started from {base}").into(),
+    }
+}
+
 pub(crate) fn flow_saved() -> SharedString {
     "Saved the flow settings".into()
 }

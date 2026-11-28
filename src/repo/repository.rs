@@ -266,6 +266,17 @@ impl Repository {
         );
     }
 
+    pub(crate) fn start_flow_branch(&mut self, name: String, base: String, update_base: bool, cx: &mut Context<Self>) {
+        self.operate(
+            Operation::Branch,
+            move |repo| {
+                repo.start_flow_branch(&name, &base, update_base)
+                    .map(|carried| operation::switched(operation::flow_started(&name, &base, update_base), &name, carried))
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn save_flow(&mut self, flow: Flow, cx: &mut Context<Self>) {
         self.write_and_report(
             None,

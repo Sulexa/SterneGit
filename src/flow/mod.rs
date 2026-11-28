@@ -279,6 +279,15 @@ impl Flow {
         entries
     }
 
+    pub(crate) fn base(&self, kind: &Kind) -> Option<String> {
+        match &kind.from {
+            Place::Main => Some(self.main.clone()),
+            Place::Develop => Some(self.develop.clone()),
+            Place::Tag => None,
+            Place::Branch(name) => Some(name.clone()),
+        }
+    }
+
     pub(crate) fn problem(&self) -> Option<String> {
         if self.main.trim().is_empty() || self.develop.trim().is_empty() {
             return Some("Pick a main and a develop branch.".to_owned());

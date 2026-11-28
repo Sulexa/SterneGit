@@ -711,8 +711,8 @@ const Catalog = (() => {
         },
         {
           name: 'FlowStartDialog',
-          code: 'repo::flow::FlowStartDialog (planned)',
-          source: 'src/repo/branch_dialog.rs',
+          code: 'repo::flow_start_dialog::open_start_dialog',
+          source: 'src/repo/flow_start_dialog.rs',
           about: 'Kind, the name after the prefix, the base set by the kind, and Update first when the base is behind its upstream.',
           variants: [
             ['Behind its upstream', () => bigDialog(C.FlowStartDialog({ kinds: Sample.flowed.kinds, name: 'login-page', behind: 2 }), 460, 640)],

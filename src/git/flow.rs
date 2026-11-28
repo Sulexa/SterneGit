@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use super::{
-    Pushed, Repo,
+    Carried, Pushed, Repo,
     command::{Exit, run, run_text},
 };
 use crate::flow::{Flow, OWN_SECTION, config_lines, own_sections};
@@ -46,6 +46,26 @@ impl Repo {
         Ok(())
     }
 
+    pub(crate) fn start_flow_branch(&self, name: &str, base: &str, update_base: bool) -> Result<Carried> {
+        if update_base {
+            self.update_base(base)?;
+        }
+        self.create_branch(name, Some(base))
+    }
+
+    fn update_base(&self, base: &str) -> Result<()> {
+        let checked_out = run_text(&self.location, &["branch", "--show-current"], Exit::Success)?;
+        match checked_out.trim() == base {
+            true => run(
+                &self.location,
+                &["merge", "--ff-only", "--quiet", &format!("{base}@{{upstream}}")],
+                Exit::Success,
+            )
+            .map(drop),
+            false => self.pull_branch(base).map(drop),
+        }
+    }
+
     pub(crate) fn set_up_flow(&self, flow: &Flow) -> Result<SetUp> {
         let develop_made_from = match self.has_branch(&flow.develop) {
             true => None,
@@ -82,6 +102,52 @@ mod tests {
         flow::{Flow, Kind, Place},
         git::scratch::ScratchRepo,
     };
+
+    fn behind_origin(label: &str) -> Result<(ScratchRepo, ScratchRepo, ScratchRepo)> {
+        let origin = ScratchRepo::bare(&format!("{label}-origin"))?;
+        let scratch = ScratchRepo::new(label)?;
+        scratch.commit("first")?;
+        scratch.git(&["remote", "add", "origin", &origin.location()])?;
+        scratch.git(&["branch", "develop"])?;
+        scratch.git(&["push", "--quiet", "--set-upstream", "origin", "main", "develop"])?;
+        let other = ScratchRepo::tracking(&format!("{label}-other"), &origin)?;
+        other.git(&["switch", "--quiet", "--create", "develop", "origin/develop"])?;
+        other.commit("second")?;
+        other.git(&["push", "--quiet", "origin", "develop"])?;
+        scratch.git(&["fetch", "--quiet", "origin"])?;
+        Ok((origin, scratch, other))
+    }
+
+    #[test]
+    fn starting_with_an_update_brings_the_base_up_to_its_upstream_first() -> Result<()> {
+        let (_origin, scratch, other) = behind_origin("flow-start-update")?;
+        scratch.open()?.0.start_flow_branch("feature/x", "develop", true)?;
+        let tip = other.head()?;
+        assert_eq!(scratch.git(&["rev-parse", "develop"])?.trim(), tip);
+        assert_eq!(scratch.head()?, tip);
+        assert_eq!(scratch.git(&["branch", "--show-current"])?.trim(), "feature/x");
+        Ok(())
+    }
+
+    #[test]
+    fn starting_from_the_checked_out_base_updates_it_too() -> Result<()> {
+        let (_origin, scratch, other) = behind_origin("flow-start-checked-out")?;
+        scratch.git(&["switch", "--quiet", "develop"])?;
+        scratch.open()?.0.start_flow_branch("release/1.0", "develop", true)?;
+        assert_eq!(scratch.git(&["rev-parse", "develop"])?.trim(), other.head()?);
+        assert_eq!(scratch.git(&["branch", "--show-current"])?.trim(), "release/1.0");
+        Ok(())
+    }
+
+    #[test]
+    fn starting_without_the_update_leaves_the_base_where_it_was() -> Result<()> {
+        let (_origin, scratch, _other) = behind_origin("flow-start-stay")?;
+        let before = scratch.git(&["rev-parse", "develop"])?;
+        scratch.open()?.0.start_flow_branch("feature/y", "develop", false)?;
+        assert_eq!(scratch.git(&["rev-parse", "develop"])?, before);
+        assert_eq!(scratch.head()?, before.trim());
+        Ok(())
+    }
 
     #[test]
     fn a_repository_without_gitflow_keys_has_no_flow() -> Result<()> {

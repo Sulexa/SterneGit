@@ -38,6 +38,7 @@ pub(crate) enum BranchAction {
     Delete,
     ShowPull(u64),
     CreatePull,
+    StartFlow(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +81,32 @@ pub(crate) struct BranchMenu {
     pull_mode: PullMode,
     writing: bool,
     pulls: Option<PullOffers>,
+    flow_starts: Arc<[FlowStart]>,
     on_action: Option<Handler<(RefLabel, BranchAction)>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FlowStart {
+    pub(crate) base: SharedString,
+    pub(crate) kind: usize,
+    pub(crate) name: SharedString,
+}
+
+pub(crate) fn flow_starts(flow: Option<&crate::flow::Flow>) -> Vec<FlowStart> {
+    let Some(flow) = flow else {
+        return Vec::new();
+    };
+    flow.kinds
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, kind)| {
+            flow.base(kind).map(|base| FlowStart {
+                base: base.into(),
+                kind: ix,
+                name: kind.name.to_lowercase().into(),
+            })
+        })
+        .collect()
 }
 
 impl BranchMenu {
@@ -95,6 +121,7 @@ impl BranchMenu {
             pull_mode,
             writing,
             pulls: None,
+            flow_starts: Arc::from([]),
             on_action: None,
         }
     }
@@ -104,6 +131,11 @@ impl BranchMenu {
         branches: impl IntoIterator<Item = SharedString>,
     ) -> Self {
         self.checked_out_elsewhere = branches.into_iter().collect();
+        self
+    }
+
+    pub(crate) fn flow_starts(mut self, starts: Vec<FlowStart>) -> Self {
+        self.flow_starts = starts.into();
         self
     }
 
@@ -165,7 +197,17 @@ impl BranchMenu {
             false => NewWorktree,
         };
         let actions = |actions: &[BranchAction]| actions.iter().copied().map(Entry::Action).collect();
+        let starts: Vec<Entry> = match local {
+            true => self
+                .flow_starts
+                .iter()
+                .filter(|start| start.base == label.name)
+                .map(|start| Entry::Action(StartFlow(start.kind)))
+                .collect(),
+            false => Vec::new(),
+        };
         [
+            (!starts.is_empty()).then_some(starts),
             label.can_be_checked_out().then(|| actions(&[CheckOut])),
             elsewhere.then(|| actions(&[OpenWorktree])),
             local.then(|| actions(&[Pull, Push])),
@@ -216,6 +258,14 @@ impl BranchMenu {
             ),
             BranchAction::ShowPull(number) => format!("Show pull request #{number}"),
             BranchAction::CreatePull => CREATE_PULL.to_owned(),
+            BranchAction::StartFlow(kind) => {
+                let name = self
+                    .flow_starts
+                    .iter()
+                    .find(|start| start.kind == kind)
+                    .map_or_else(|| "a branch".to_owned(), |start| start.name.to_string());
+                format!("Start {name} from {}…", label.name)
+            }
             BranchAction::CopyName => COPY_NAME.to_owned(),
             BranchAction::Delete => match label.on_remote() {
                 Some(RemoteBranch { remote, branch }) => format!("Delete {branch} from {remote}…"),
@@ -364,6 +414,19 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_flow_base_offers_to_start_each_kind_from_it_first_and_its_remote_does_not() {
+        let flow = crate::flow::Flow::preset(Some("main"));
+        let menu = on_main().flow_starts(super::flow_starts(Some(&flow)));
+        let develop = texts(&menu, &label("develop", RefKind::LocalBranch, false));
+        assert_eq!(develop[0], ["Start feature from develop…", "Start release from develop…"]);
+        let main = texts(&menu, &label("main", RefKind::LocalBranch, true));
+        assert_eq!(main[0], ["Start hotfix from main…"]);
+        let remote = texts(&menu, &label("origin/develop", RefKind::RemoteBranch, false));
+        assert!(remote.iter().flatten().all(|text| !text.starts_with("Start")));
+        assert!(texts(&on_main(), &label("develop", RefKind::LocalBranch, false)).iter().flatten().all(|text| !text.starts_with("Start")));
     }
 
     #[test]

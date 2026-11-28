@@ -45,6 +45,7 @@ const GROUPS: [&[Operation]; 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FlowAction {
     SetUp,
+    Start,
     Settings,
 }
 
@@ -327,7 +328,10 @@ fn flow_menu(menu: PopupMenu, set: bool, on_flow: Option<Handler<FlowAction>>) -
         })
     };
     match set {
-        true => menu.item(item("Flow settings…", FlowAction::Settings)),
+        true => menu
+            .item(item("Start…", FlowAction::Start))
+            .separator()
+            .item(item("Flow settings…", FlowAction::Settings)),
         false => menu.item(item("Set up flow…", FlowAction::SetUp)),
     }
 }
