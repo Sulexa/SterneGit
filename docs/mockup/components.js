@@ -785,6 +785,8 @@ const Visibilities = {
 const ZoomLevels = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 
 const HostTexts = {
+  unencrypted: 'Unencrypted',
+  unencryptedAbout: "This address isn't encrypted: your token and your code cross the network readable by anyone on it. Use https if the server offers it.",
   settings: 'Settings',
   accounts: 'Accounts',
   connectors: 'Connectors',
@@ -3580,15 +3582,17 @@ const C = {
     return `<div data-c="RepoStatusBar" data-base="StatusBar" class="status-bar"><div class="ellipsis">${esc(summary)}</div><div class="right">${fetch}<div>${esc(position)}</div></div></div>`;
   },
 
-  ToolbarButton({ label, icon: iconName, disabled = false, loading = false, tooltip }) {
+  ToolbarButton({ label, icon: iconName, disabled = false, loading = false, stoppable = false, tooltip }) {
     const classes = ['btn', 'ghost', 'toolbar-button', disabled && 'disabled'].filter(Boolean).join(' ');
-    const title = tooltip ? ` title="${esc(tooltip)}"` : '';
+    const stops = loading && stoppable;
+    const shownTooltip = stops ? `Stop this ${label.toLowerCase()}` : tooltip;
+    const title = shownTooltip ? ` title="${esc(shownTooltip)}"` : '';
     const glyph = loading ? NoddingTern : icon(iconName, 'md');
-    return `<span data-c="ToolbarButton" data-base="Button" class="${classes}"${title}>${glyph}<span>${esc(label)}</span></span>`;
+    return `<span data-c="ToolbarButton" data-base="Button" class="${classes}"${title}>${glyph}<span>${esc(stops ? 'Stop' : label)}</span></span>`;
   },
 
   PullButton({ mode = 'merge', disabled = false, loading = false, menuOpen = false, ready = true }) {
-    const button = C.ToolbarButton({ ...ToolbarGroups[0][0], tooltip: `Pull: ${pullMode(mode).label.toLowerCase()}`, disabled, loading });
+    const button = C.ToolbarButton({ ...ToolbarGroups[0][0], tooltip: `Pull: ${pullMode(mode).label.toLowerCase()}`, disabled, loading, stoppable: true });
     const caretClasses = ['btn', 'ghost', 'caret', !ready && 'disabled'].filter(Boolean).join(' ');
     const caret = `<span data-c="Button" class="${caretClasses}" title="Choose how Pull works">${icon('chevron-down', 'xs')}</span>`;
     return `<span data-c="PullButton" class="toolbar-split${menuOpen ? ' open' : ''}">${button}${caret}</span>`;
@@ -3608,7 +3612,7 @@ const C = {
     const render = (button) =>
       button.key === 'pull'
         ? C.PullButton({ mode, disabled: disabled('pull'), loading: running === 'pull', menuOpen, ready })
-        : C.ToolbarButton({ ...button, disabled: disabled(button.key), loading: running === button.key });
+        : C.ToolbarButton({ ...button, disabled: disabled(button.key), loading: running === button.key, stoppable: button.key === 'push' });
     const groups = ToolbarGroups.map((group) => `<div class="group">${group.map(render).join('')}</div>`);
     if (flow) groups.splice(2, 0, `<div class="group">${C.FlowButton({ open: flow.open, disabled: !ready })}</div>`);
     const find = C.ToolbarButton({ label: 'Find', icon: 'search', disabled: !ready, tooltip: FindTexts.open }).replace('toolbar-button', `toolbar-button${finding ? ' selected' : ''}`);
@@ -4130,7 +4134,8 @@ const C = {
     const key = account.key ? `<span class="h xs muted none" style="gap:4px" title="${esc(account.key.title)}">${icon('key-round', 'xs')}SSH</span>` : '';
     const end = account.signedOut ? C.Button({ label: HostTexts.signInAgain, icon: 'log-in', size: 'sm' }) : icon('chevron-right', 'sm', 'var(--muted)');
     const name = account.name ? `<span class="sm medium">${esc(account.name)}</span><span class="sm muted">${esc(account.login)}</span>` : `<span class="sm medium">${esc(account.login)}</span>`;
-    return `<div data-c="AccountRow" class="row${hot ? ' hot' : ''}">${accountAvatar(account, 32)}<div class="v fill"><div class="h" style="gap:6px">${name}</div><div class="h xs muted">${details}</div></div>${key}${end}</div>`;
+    const unencrypted = account.unencrypted ? C.Chip({ label: HostTexts.unencrypted, color: 'var(--yellow)' }) : '';
+    return `<div data-c="AccountRow" class="row${hot ? ' hot' : ''}">${accountAvatar(account, 32)}<div class="v fill"><div class="h" style="gap:6px">${name}${unencrypted}</div><div class="h xs muted">${details}</div></div>${key}${end}</div>`;
   },
 
   AccountsPage({ accounts }) {
@@ -4348,19 +4353,22 @@ const C = {
     return `<div data-c="ObjectMergeEditor" class="object-merge">${bar}${sides}<div class="merge-objects">${objects}</div></div>`;
   },
 
-  SignInDialog({ step = 'choose', service = 'GitHub', host = 'github.com', enterprise = false, offer, problem, warning, hot }) {
+  SignInDialog({ step = 'choose', service = 'GitHub', host = 'github.com', enterprise = false, unencrypted = false, offer, problem, warning, hot }) {
     const name = 'SignInDialog';
     const cancel = C.Button({ label: HostTexts.cancel, size: 'md' });
     const shown =
       offer ||
       (enterprise
-        ? { choice: 'GitHub Enterprise Server', field: { label: HostTexts.serverAddress, value: 'https://github.acme.dev' }, methods: ['token', 'credential'], host: 'github.acme.dev' }
+        ? { choice: 'GitHub Enterprise Server', field: { label: HostTexts.serverAddress, value: `${unencrypted ? 'http' : 'https'}://github.acme.dev` }, methods: ['token', 'credential'], host: 'github.acme.dev' }
         : { choice: 'GitHub — github.com', methods: ['device', 'token', 'credential'], host });
     if (step === 'choose') {
       const option = (key, glyph, label, about) =>
         `<div class="method-option${key === hot ? ' hot' : ''}">${icon(glyph, 'md', 'var(--muted)')}<div class="v fill"><span class="sm medium">${esc(label)}</span><span class="xs muted">${esc(about)}</span></div>${icon('chevron-right', 'sm', 'var(--muted)')}</div>`;
       const services = formField({ label: HostTexts.service, control: C.Select({ value: shown.choice, lead: `<span class="prefix">${icon('plug', 'sm')}</span>` }) });
-      const server = shown.field ? formField({ label: shown.field.label, control: C.Input({ value: shown.field.value, placeholder: shown.field.example, focused: true }), hint: 'The address you open in the browser' }) : '';
+      const unencrypted = shown.field && /^http:\/\//i.test(shown.field.value || '');
+      const server = shown.field
+        ? formField({ label: shown.field.label, control: C.Input({ value: shown.field.value, placeholder: shown.field.example, focused: true }), hint: 'The address you open in the browser', warning: unencrypted ? HostTexts.unencryptedAbout : undefined })
+        : '';
       const offered = {
         device: option('device', 'log-in', HostTexts.methodDevice, HostTexts.methodDeviceAbout(service)),
         token: option('token', 'key-round', HostTexts.methodToken, HostTexts.methodTokenAbout(service)),

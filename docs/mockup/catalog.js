@@ -548,7 +548,7 @@ const Catalog = (() => {
           name: 'PullButton',
           code: 'repo::toolbar::pull_button',
           source: 'src/repo/toolbar.rs',
-          about: 'The Pull ToolbarButton with a 16 px caret on its right; hovering either half lights both. The button runs the chosen pull mode and names it in its tooltip; the caret opens the PullModeMenu, and stays usable while Pull itself is disabled, so the mode can be chosen on a detached HEAD.',
+          about: 'The Pull ToolbarButton with a 16 px caret on its right; hovering either half lights both. The button runs the chosen pull mode and names it in its tooltip; the caret opens the PullModeMenu, and stays usable while Pull itself is disabled, so the mode can be chosen on a detached HEAD. While the pull runs the button reads Stop: clicking it stops git and what git started, and the pull fails with Stopped before it finished.',
           variants: [
             ['Ready', () => C.PullButton({})],
             ['Menu open', () => C.PullButton({ menuOpen: true })],
@@ -570,10 +570,11 @@ const Catalog = (() => {
           name: 'ToolbarButton',
           code: 'repo::toolbar::toolbar_button',
           source: 'src/repo/toolbar.rs',
-          about: 'A ghost button 40 px high and at least 56 px wide, its 16 px icon above a 12 px label. The NoddingLogo replaces the icon while it runs.',
+          about: 'A ghost button 40 px high and at least 56 px wide, its 16 px icon above a 12 px label. The NoddingLogo replaces the icon while it runs. Pull and Push reach a remote, so while they run their label becomes Stop and the button stays clickable, tooltip Stop this pull or Stop this push: a stalled connection no longer holds every other action back. The other buttons only wait.',
           variants: [
             ['Ready', () => C.ToolbarButton(ToolbarGroups[0][0])],
-            ['Running', () => C.ToolbarButton({ ...ToolbarGroups[0][0], loading: true })],
+            ['Running, can be stopped', () => C.ToolbarButton({ ...ToolbarGroups[0][0], loading: true, stoppable: true })],
+            ['Running', () => C.ToolbarButton({ ...ToolbarGroups[1][0], loading: true })],
             ['Disabled', () => C.ToolbarButton({ ...ToolbarGroups[2][1], disabled: true })],
           ],
         },
@@ -1627,8 +1628,11 @@ const Catalog = (() => {
           name: 'AccountRow',
           code: 'accounts::page::AccountRow',
           source: 'src/accounts/account.rs',
-          about: 'Avatar (an identicon until avatars are fetched), name and login; service, server and sign-in method; SSH when SterneGit made a key for it. A refused token turns the second line red and offers Sign in again.',
-          variants: Sample.hosting.accounts.map((account) => [account.signedOut ? 'Signed out' : account.service, () => C.GroupBox({ rows: [C.AccountRow({ account })] }), { w: 816 }]),
+          about: 'Avatar (an identicon until avatars are fetched), name and login; service, server and sign-in method; SSH when SterneGit made a key for it. A refused token turns the second line red and offers Sign in again. An account whose server was typed as http:// carries a yellow Unencrypted chip after its name.',
+          variants: [
+            ...Sample.hosting.accounts.map((account) => [account.signedOut ? 'Signed out' : account.service, () => C.GroupBox({ rows: [C.AccountRow({ account })] }), { w: 816 }]),
+            ['Server reached over http', () => C.GroupBox({ rows: [C.AccountRow({ account: { ...Sample.hosting.accounts[2], unencrypted: true } })] }), { w: 816 }],
+          ],
         },
         {
           name: 'AccountPage',
@@ -1751,10 +1755,11 @@ const Catalog = (() => {
           name: 'SignInDialog',
           code: 'accounts::sign_in::SignInDialog',
           source: 'src/accounts/account.rs',
-          about: 'Add account… and Sign in again: one dialog whose body follows the steps of the chosen method.',
+          about: 'Add account… and Sign in again: one dialog whose body follows the steps of the chosen method. A server address typed as http:// replaces the hint under the field with a yellow warning that the token and the code would cross the network unencrypted; signing in still works.',
           variants: [
             ['Choose', () => bigDialog(C.SignInDialog({ step: 'choose' }), 440)],
             ['Choose, Enterprise Server', () => bigDialog(C.SignInDialog({ step: 'choose', enterprise: true }), 480)],
+            ['Choose, a server typed as http', () => bigDialog(C.SignInDialog({ step: 'choose', enterprise: true, unencrypted: true }), 520)],
             [
               'Choose, Azure DevOps',
               () =>
