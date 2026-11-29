@@ -63,7 +63,7 @@ impl Tokens {
             access: Token::new(text_of(ACCESS_TOKEN)?)?,
             refresh: Some(Refresh {
                 token: Token::new(text_of(REFRESH_TOKEN)?)?,
-                access_expires_at: UNIX_EPOCH + Duration::from_secs(fields.get(EXPIRES_AT)?.as_u64()?),
+                access_expires_at: UNIX_EPOCH.checked_add(Duration::from_secs(fields.get(EXPIRES_AT)?.as_u64()?))?,
                 token_url: Url::parse(text_of(TOKEN_URL)?).ok()?,
                 client_id: text_of(CLIENT_ID)?.to_owned(),
             }),

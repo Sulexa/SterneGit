@@ -23,6 +23,7 @@ use crate::{
     },
 };
 
+const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
 const OPS_THAT_PAGE_THROUGH_LISTS: [&str; 6] = [
     ListOwners::NAME,
     ListSshKeys::NAME,
@@ -249,7 +250,8 @@ impl Forge {
                 .result
                 .and_then(|output| decode::<O::Output>(O::NAME, &output));
             if let Err(CallError::Failed(Failure::RateLimited { retry_after_seconds })) = &answer {
-                host.pause(&account, host.now() + Duration::from_secs(*retry_after_seconds));
+                let pause = Duration::from_secs(*retry_after_seconds).min(LONGEST_PAUSE);
+                host.pause(&account, host.now() + pause);
             }
             answer
         }

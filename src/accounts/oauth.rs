@@ -29,10 +29,10 @@ impl Client {
         let refresh = answer["refresh_token"]
             .as_str()
             .and_then(Token::new)
-            .zip(answer["expires_in"].as_u64())
-            .map(|(token, seconds)| Refresh {
+            .zip(answer["expires_in"].as_u64().and_then(|seconds| now.checked_add(Duration::from_secs(seconds))))
+            .map(|(token, access_expires_at)| Refresh {
                 token,
-                access_expires_at: now + Duration::from_secs(seconds),
+                access_expires_at,
                 token_url: self.token_url.clone(),
                 client_id: self.id.clone(),
             });

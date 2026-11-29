@@ -15,6 +15,9 @@ const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOWER_BY: Duration = Duration::from_secs(5);
 const USUAL_INTERVAL: Duration = Duration::from_secs(5);
 const USUAL_LIFETIME: Duration = Duration::from_secs(15 * 60);
+const LONGEST_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const SHORTEST_INTERVAL: Duration = Duration::from_secs(1);
+const LONGEST_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 pub(crate) struct DeviceFlow {
@@ -46,7 +49,7 @@ pub(crate) enum Polled {
 impl Polled {
     pub(crate) fn next_interval(&self, interval: Duration) -> Duration {
         match self {
-            Polled::SlowDown => interval + SLOWER_BY,
+            Polled::SlowDown => (interval + SLOWER_BY).min(LONGEST_INTERVAL),
             _ => interval,
         }
     }
@@ -102,8 +105,8 @@ impl DeviceFlow {
                 device_code,
                 user_code,
                 verification_uri,
-                lifetime: seconds("expires_in").unwrap_or(USUAL_LIFETIME),
-                interval: seconds("interval").unwrap_or(USUAL_INTERVAL),
+                lifetime: seconds("expires_in").unwrap_or(USUAL_LIFETIME).min(LONGEST_LIFETIME),
+                interval: seconds("interval").unwrap_or(USUAL_INTERVAL).clamp(SHORTEST_INTERVAL, LONGEST_INTERVAL),
             })
         }
     }
