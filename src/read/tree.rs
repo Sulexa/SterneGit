@@ -16,6 +16,7 @@ pub(crate) trait Tree: Send + Sync {
 }
 
 const MOST_PATHS_NAMED: usize = 200;
+const GIT_FOLDER: &str = ".git";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Asked {
@@ -44,8 +45,14 @@ fn remembered(asked: Asked, find: impl FnOnce() -> Vec<Found>) -> Vec<Found> {
     found
 }
 
-fn stays_inside(path: &str) -> bool {
+pub(crate) fn stays_inside(path: &str) -> bool {
     Path::new(path).components().all(|part| matches!(part, Component::Normal(_)))
+}
+
+pub(crate) fn may_be_written(path: &str) -> bool {
+    let first = Path::new(path).components().next();
+    let in_the_git_folder = first.is_some_and(|part| part.as_os_str().eq_ignore_ascii_case(GIT_FOLDER));
+    stays_inside(path) && first.is_some() && !in_the_git_folder
 }
 
 fn found(matches: anyhow::Result<Vec<(String, String)>>) -> Vec<Found> {
@@ -169,8 +176,17 @@ impl Tree for RevisionTree {
 mod tests {
     use sternegit_reader_protocol::Search;
 
-    use super::{RevisionTree, Tree, WorkingTree, forget_searches_in};
+    use super::{RevisionTree, Tree, WorkingTree, forget_searches_in, may_be_written};
     use crate::git::{Revision, scratch::ScratchRepo};
+
+    #[test]
+    fn only_files_of_the_working_tree_may_be_written() {
+        assert!(may_be_written("Assets/A.prefab"));
+        assert!(may_be_written("Assets/.git-keep"));
+        for refused in ["", ".git/config", ".GIT/hooks/pre-commit", "../other/A.prefab", "Assets/../../A.prefab", "/home/me/.gitconfig"] {
+            assert!(!may_be_written(refused), "{refused}");
+        }
+    }
 
     #[test]
     fn a_path_leaving_the_tree_reads_nothing() {

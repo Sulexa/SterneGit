@@ -25,7 +25,7 @@ use crate::{
     git::{Repo, Revision},
     media::Picture,
     plugin::Stop,
-    read::{ReadError, Reader, RevisionTree, Tree},
+    read::{ReadError, Reader, RevisionTree, Tree, may_be_written, stays_inside},
 };
 
 #[derive(Debug)]
@@ -97,7 +97,21 @@ impl std::fmt::Display for Changed {
 
 impl std::error::Error for Changed {}
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OutOfReach(pub(crate) String);
+
+impl std::fmt::Display for OutOfReach {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} is not a file of this repository's working tree; nothing was written", self.0)
+    }
+}
+
+impl std::error::Error for OutOfReach {}
+
 pub(crate) fn apply_edits(repo: &Repo, edits: &[Edit]) -> Result<()> {
+    if let Some(edit) = edits.iter().find(|edit| !may_be_written(&edit.path)) {
+        return Err(OutOfReach(edit.path.clone()).into());
+    }
     for edit in edits {
         let current = std::fs::read(repo.location().join(&edit.path))?;
         if digest(&current) != edit.was {
@@ -363,7 +377,7 @@ fn load_sprites(repo: &Repo, reads: [&Option<protocol::Model>; 2]) -> HashMap<St
     let mut sprites = HashMap::new();
     let mut found = Vec::new();
     for picture in reads.into_iter().flatten().flat_map(|read| &read.pictures) {
-        if sprites.contains_key(&picture.id) {
+        if sprites.contains_key(&picture.id) || !stays_inside(&picture.path) {
             continue;
         }
         let file = repo.location().join(&picture.path);
