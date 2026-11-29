@@ -62,7 +62,8 @@ gpui_kit::assets::icon_assets!(
         Spline,
         Braces,
         WholeWord,
-        Regex
+        Regex,
+        Bug
     ]
 );
 

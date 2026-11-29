@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use crate::ui::Nodding as _;
 use super::{
+    bug_report::{REPORT_BUG, report_bug},
     updates::{
         DOWNLOADING, OPEN_RELEASE_PAGE, RESTART_TO_UPDATE, Status, UPDATE_THEN_RESTART, WHATS_NEW, download,
         downloading, ready_tip, release_out, restart_to_update, update_to,
@@ -111,6 +112,16 @@ impl RenderOnce for TopBar {
                             .when_some(head, |this, head| this.child(pill(IconName::GitBranch, head))),
                     )
                 })
+                .child(
+                    h_flex().flex_none().occlude().child(
+                        Button::new("report-bug")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Bug)
+                            .tooltip(REPORT_BUG)
+                            .on_click(|_, _, cx| report_bug(cx)),
+                    ),
+                )
                 .when_some(update, |this, update| this.child(update)),
         )
     }

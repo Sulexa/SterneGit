@@ -1,4 +1,5 @@
 const IconPaths = {
+  bug: '<path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>',
   'ban': '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
@@ -823,6 +824,7 @@ const HostTexts = {
   downloadingShort: 'Downloading…',
   releaseOut: (version) => `SterneGit ${version} is out`,
   openReleasePage: 'Open the release page',
+  reportBug: 'Report a bug on GitHub',
   automatic: 'Update automatically',
   automaticAbout: 'Downloads each new release in the background and installs it when you restart or quit SterneGit. When off, SterneGit only tells you a release is out.',
   readyTip: (version) => `SterneGit ${version} is downloaded. Restart to install it now; quitting installs it too.`,
@@ -2012,7 +2014,7 @@ const C = {
     const repo = repository
       ? `<div class="h" style="gap:8px"><div class="sm medium ellipsis">${esc(repository)}</div>${tree}${pill}</div>`
       : '';
-    return `<div data-c="TopBar" data-base="TitleBar" class="top-bar${mac ? ' mac' : ''}">${lights}<div class="content">${C.AppLogo()}${mac ? '' : C.AppMenuBar({ open: openMenu })}<div class="fill"></div>${repo}${update ? C.UpdateButton(update) : ''}</div>${mac ? '' : C.WindowControls()}</div>`;
+    return `<div data-c="TopBar" data-base="TitleBar" class="top-bar${mac ? ' mac' : ''}">${lights}<div class="content">${C.AppLogo()}${mac ? '' : C.AppMenuBar({ open: openMenu })}<div class="fill"></div>${repo}${C.Button({ icon: 'bug', variant: 'ghost', tooltip: HostTexts.reportBug })}${update ? C.UpdateButton(update) : ''}</div>${mac ? '' : C.WindowControls()}</div>`;
   },
 
   TabPrefix({ state = 'ready', icon: glyph }) {

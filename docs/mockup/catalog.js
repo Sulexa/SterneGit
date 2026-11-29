@@ -436,7 +436,7 @@ const Catalog = (() => {
           name: 'TopBar',
           code: 'app::top_bar::TopBar',
           source: 'src/app/top_bar.rs',
-          about: '34 px. Logo, the menu bar where the platform has none, then the active repository and its checked-out branch on the right.',
+          about: '34 px. Logo, the menu bar where the platform has none, then the active repository and its checked-out branch on the right, and the bug button that opens a new bug report on GitHub with the SterneGit, system and git versions filled in.',
           variants: [
             ['Windows / Linux, repository open', () => C.TopBar({ repository: 'sternegit', head: 'main' }), { w: 1000 }],
             ['Windows / Linux, nothing open', () => C.TopBar(), { w: 1000 }],

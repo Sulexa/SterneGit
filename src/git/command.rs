@@ -33,6 +33,11 @@ pub(crate) fn run_text<A: AsRef<OsStr>>(location: &Path, args: &[A], exit: Exit)
     Ok(decode(&run(location, args, exit)?))
 }
 
+pub(crate) fn installed_version() -> Option<String> {
+    let said = run_text(&std::env::temp_dir(), &["--version"], Exit::Success).ok()?;
+    Some(said.trim().trim_start_matches("git version ").to_owned())
+}
+
 pub(crate) fn run_with_access<A: AsRef<OsStr>>(
     location: &Path,
     access: &Access,
@@ -196,8 +201,14 @@ mod tests {
 
     use std::time::{Duration, Instant};
 
-    use super::{Exit, STOPPED, run, run_with_access, stop_reaching_a_remote};
+    use super::{Exit, STOPPED, installed_version, run, run_with_access, stop_reaching_a_remote};
     use crate::git::{Access, scratch::ScratchRepo};
+
+    #[test]
+    fn the_installed_git_version_starts_with_its_number() {
+        let version = installed_version().expect("git is installed");
+        assert!(version.starts_with(|first: char| first.is_ascii_digit()), "{version}");
+    }
 
     #[test]
     fn git_reaching_a_remote_can_be_stopped_with_the_processes_it_started() -> Result<()> {

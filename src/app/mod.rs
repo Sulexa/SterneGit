@@ -1,3 +1,4 @@
+mod bug_report;
 pub(crate) mod connectors;
 mod opening;
 pub(crate) mod readers;
