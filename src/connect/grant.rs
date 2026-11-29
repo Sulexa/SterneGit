@@ -9,6 +9,7 @@ const IMAGES: &str = "images";
 const REMOTE_HOSTS: &str = "remote_hosts";
 const SIGN_IN: &str = "sign_in";
 const FEATURES: &str = "features";
+const TOKEN_ENDPOINTS: &str = "token_endpoints";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grant {
@@ -17,6 +18,7 @@ pub(crate) struct Grant {
     pub(crate) remote_hosts: BTreeSet<String>,
     pub(crate) sign_in: BTreeSet<String>,
     pub(crate) features: BTreeSet<String>,
+    pub(crate) token_endpoints: BTreeSet<String>,
 }
 
 impl Grant {
@@ -26,6 +28,13 @@ impl Grant {
             asked
                 .endpoints
                 .extend(service.endpoints.iter().map(|(_, template)| template.clone()));
+            asked.token_endpoints.extend(
+                service
+                    .endpoints
+                    .iter()
+                    .filter(|(name, _)| service.token_endpoints.contains(name))
+                    .map(|(_, template)| template.clone()),
+            );
             asked.images.extend(service.images.iter().cloned());
             asked
                 .remote_hosts
@@ -45,8 +54,12 @@ impl Grant {
         let more = |asked: &BTreeSet<String>, granted: &BTreeSet<String>| {
             asked.difference(granted).cloned().collect()
         };
+        let token_endpoints: BTreeSet<String> = more(&self.token_endpoints, &granted.token_endpoints);
+        let mut endpoints: BTreeSet<String> = more(&self.endpoints, &granted.endpoints);
+        endpoints.extend(token_endpoints.iter().cloned());
         let additions = Grant {
-            endpoints: more(&self.endpoints, &granted.endpoints),
+            endpoints,
+            token_endpoints,
             images: more(&self.images, &granted.images),
             remote_hosts: more(&self.remote_hosts, &granted.remote_hosts),
             sign_in: more(&self.sign_in, &granted.sign_in),
@@ -73,6 +86,7 @@ impl Grant {
             remote_hosts: list(REMOTE_HOSTS),
             sign_in: list(SIGN_IN),
             features: list(FEATURES),
+            token_endpoints: list(TOKEN_ENDPOINTS),
         }
     }
 
@@ -85,13 +99,14 @@ impl Grant {
         Value::Object(fields)
     }
 
-    fn lists(&self) -> [(&'static str, &BTreeSet<String>); 5] {
+    fn lists(&self) -> [(&'static str, &BTreeSet<String>); 6] {
         [
             (ENDPOINTS, &self.endpoints),
             (IMAGES, &self.images),
             (REMOTE_HOSTS, &self.remote_hosts),
             (SIGN_IN, &self.sign_in),
             (FEATURES, &self.features),
+            (TOKEN_ENDPOINTS, &self.token_endpoints),
         ]
     }
 }
@@ -137,8 +152,27 @@ mod tests {
                 remote_hosts: set(&["example.com", "{server.host}"]),
                 sign_in: set(&["{web}settings/tokens"]),
                 features: set(&["pulls"]),
+                token_endpoints: set(&["https://api.example.com/v1/", "{server}/api/"]),
             }
         );
+    }
+
+    #[test]
+    fn an_endpoint_that_starts_carrying_the_token_is_asked_again() {
+        let mut manifest = samples::minimal("fake");
+        manifest["services"][0]["endpoints"]["web"] = json!("https://example.com/");
+        let granted = Grant::asked_by(&Manifest::parse(manifest.to_string().as_bytes()).unwrap());
+        manifest["services"][0]["token_endpoints"] = json!(["api", "web"]);
+        let update = Grant::asked_by(&Manifest::parse(manifest.to_string().as_bytes()).unwrap());
+        assert_eq!(
+            update.beyond(&granted),
+            Some(Grant {
+                endpoints: set(&["https://example.com/"]),
+                token_endpoints: set(&["https://example.com/"]),
+                ..Grant::default()
+            })
+        );
+        assert_eq!(granted.beyond(&update), None);
     }
 
     #[test]
