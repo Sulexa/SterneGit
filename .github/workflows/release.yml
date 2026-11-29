@@ -17,14 +17,15 @@ jobs:
     env:
       STERNEGIT_UPDATE_FEED: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install the pinned Rust
         run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Find the version to release
         id: version
@@ -53,7 +54,10 @@ jobs:
 
       - name: Package
         if: steps.version.outputs.release == 'true'
-        run: ./scripts/package-release.ps1 -Tag "${{ steps.version.outputs.tag }}" -Repository "${{ github.repository }}" -Feed $env:STERNEGIT_UPDATE_FEED
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          STERNEGIT_UPDATE_KEY: ${{ secrets.STERNEGIT_UPDATE_KEY }}
+        run: ./scripts/package-release.ps1 -Tag $env:TAG -Repository $env:GITHUB_REPOSITORY -Feed $env:STERNEGIT_UPDATE_FEED
 
       - name: Publish
         if: steps.version.outputs.release == 'true'
@@ -66,7 +70,8 @@ jobs:
           if (-not $tagged) {
             git tag -a $env:TAG -m "SterneGit $version"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            git push origin "refs/tags/$($env:TAG)"
+            $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($env:GH_TOKEN)"))
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" push origin "refs/tags/$($env:TAG)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           elseif ($tagged -ne $env:GITHUB_SHA) {
@@ -76,5 +81,5 @@ jobs:
           $flags = @()
           if ($env:TAG.Contains('-')) { $flags += '--prerelease' } else { $flags += '--latest' }
           gh release create $env:TAG --verify-tag --title "SterneGit $version" --notes-file dist/notes.md @flags `
-            "dist/SterneGit-Setup-$version.exe" "dist/SterneGit-$version-portable.zip" dist/latest.json
+            "dist/SterneGit-Setup-$version.exe" "dist/SterneGit-$version-portable.zip" dist/latest.json dist/latest.json.sig
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
