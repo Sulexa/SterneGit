@@ -144,7 +144,7 @@ pub(crate) fn check(cx: &mut App) {
         let found = cx
             .background_spawn(async move {
                 let (_keep, cancel) = cancel_pair();
-                update::newer_release(&Curl::system(), &installation, &folder, cancel).await
+                update::newer_release(&Curl::always_checking_certificates(), &installation, &folder, cancel).await
             })
             .await;
         cx.update(|cx| checked(found, before, cx));
@@ -226,7 +226,7 @@ fn stage(release: Release, cx: &mut App) {
         let staged = cx
             .background_spawn(async move {
                 let (_keep, cancel) = cancel_pair();
-                update::stage(&Curl::system(), &wanted, &installation, &folder, cancel).await
+                update::stage(&Curl::always_checking_certificates(), &wanted, &installation, &folder, cancel).await
             })
             .await;
         let next = match staged {

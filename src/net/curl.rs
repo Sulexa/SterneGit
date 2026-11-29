@@ -28,6 +28,8 @@ const LARGEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 const END_OF_HEADERS: &[u8] = b"\r\n\r\n";
 const NO_REVOCATION_CHECK: &str = "ssl-no-revoke";
 const FETCH_REDIRECTS: usize = 5;
+const TAKE_THE_URL_LITERALLY: &str = "globoff";
+const BODY_NEVER_READ_FROM_A_FILE: &str = "data-raw";
 const SLOWEST_FETCH_BYTES_PER_SECOND: u64 = 1024;
 const SLOW_FETCH_GIVEN_UP_AFTER_SECONDS: u64 = 60;
 #[cfg(windows)]
@@ -60,6 +62,13 @@ impl Curl {
         Self {
             program: system_curl(),
             proxies: Arc::new(Proxies::from_git_config()),
+        }
+    }
+
+    pub(crate) fn always_checking_certificates() -> Self {
+        Self {
+            program: system_curl(),
+            proxies: Arc::new(Proxies::always_checking_certificates()),
         }
     }
 
@@ -159,6 +168,7 @@ fn lock(process: &Mutex<CurlProcess>) -> MutexGuard<'_, CurlProcess> {
 fn config_for(outgoing: &Outgoing, proxy: &[String]) -> Result<String, NetError> {
     let mut lines = vec![
         format!("url = {}", quoted(outgoing.url.as_str())),
+        TAKE_THE_URL_LITERALLY.to_owned(),
         "silent".to_owned(),
         "show-error".to_owned(),
         "include".to_owned(),
@@ -182,7 +192,7 @@ fn config_for(outgoing: &Outgoing, proxy: &[String]) -> Result<String, NetError>
             .ok()
             .filter(|text| !text.contains('\0'))
             .ok_or_else(|| NetError::NoTransport(ONLY_TEXT_BODIES.to_owned()))?;
-        lines.push(format!("data-binary = {}", quoted(text)));
+        lines.push(format!("{BODY_NEVER_READ_FROM_A_FILE} = {}", quoted(text)));
     }
     Ok(finished(lines, proxy))
 }
@@ -192,6 +202,7 @@ fn fetch_config(fetch: &Fetch, proxy: &[String]) -> String {
     let mut lines = vec![
         format!("url = {}", quoted(fetch.url.as_str())),
         format!("output = {}", quoted(&fetch.into.to_string_lossy())),
+        TAKE_THE_URL_LITERALLY.to_owned(),
         "silent".to_owned(),
         "show-error".to_owned(),
         "fail".to_owned(),
@@ -396,7 +407,17 @@ mod tests {
         assert!(config.contains("proto = \"=https\"\n"));
         assert!(config.contains("request = \"POST\"\n"));
         assert!(config.contains("header = \"Authorization: Bearer gho_secret\"\n"));
-        assert!(config.contains(r#"data-binary = "{\"name\":\"a \\\"quoted\\\" name\"}""#));
+        assert!(config.contains(r#"data-raw = "{\"name\":\"a \\\"quoted\\\" name\"}""#));
+    }
+
+    #[test]
+    fn a_body_or_url_that_looks_like_a_curl_instruction_is_sent_as_it_is() {
+        let mut request = outgoing(Method::Post, "https://api.github.com/x?page=[1-9]&name={a,b}");
+        request.body = Some(b"@C:/Users/me/.ssh/id_ed25519".to_vec());
+        let config = config_for(&request, &[]).unwrap();
+        assert!(config.contains("\ngloboff\n"));
+        assert!(config.contains("data-raw = \"@C:/Users/me/.ssh/id_ed25519\"\n"));
+        assert!(!config.contains("data-binary"));
     }
 
     #[test]

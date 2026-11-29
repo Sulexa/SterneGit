@@ -11,18 +11,34 @@ use crate::git::url_settings::url_settings;
 
 const FRESH_FOR: Duration = Duration::from_secs(60);
 const HTTP_SECTION: &str = "http";
+const UNCHECKED_CERTIFICATES: &str = "insecure";
 
 type Remembered = HashMap<String, (Instant, Arc<Vec<String>>)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follows {
+    #[cfg(test)]
+    Nothing,
+    GitConfig,
+    GitConfigButAlwaysChecksCertificates,
+}
+
 pub(crate) struct Proxies {
-    reads_git_config: bool,
+    follows: Follows,
     remembered: Mutex<Remembered>,
 }
 
 impl Proxies {
     pub(crate) fn from_git_config() -> Self {
         Self {
-            reads_git_config: true,
+            follows: Follows::GitConfig,
+            remembered: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn always_checking_certificates() -> Self {
+        Self {
+            follows: Follows::GitConfigButAlwaysChecksCertificates,
             remembered: Mutex::default(),
         }
     }
@@ -30,13 +46,14 @@ impl Proxies {
     #[cfg(test)]
     pub(crate) fn none() -> Self {
         Self {
-            reads_git_config: false,
+            follows: Follows::Nothing,
             remembered: Mutex::default(),
         }
     }
 
     pub(crate) fn curl_options(&self, url: &Url) -> Arc<Vec<String>> {
-        if !self.reads_git_config {
+        #[cfg(test)]
+        if self.follows == Follows::Nothing {
             return Arc::default();
         }
         let origin = url.origin().ascii_serialization();
@@ -46,8 +63,17 @@ impl Proxies {
         {
             return options.clone();
         }
-        let options = Arc::new(curl_options(&url_settings(HTTP_SECTION, url.as_str())));
+        let options = Arc::new(self.follows.kept(curl_options(&url_settings(HTTP_SECTION, url.as_str()))));
         remembered.insert(origin, (Instant::now(), options.clone()));
+        options
+    }
+}
+
+impl Follows {
+    fn kept(self, mut options: Vec<String>) -> Vec<String> {
+        if self == Follows::GitConfigButAlwaysChecksCertificates {
+            options.retain(|option| option != UNCHECKED_CERTIFICATES);
+        }
         options
     }
 }
@@ -60,7 +86,7 @@ fn curl_options(settings: &[(String, String)]) -> Vec<String> {
             "http.proxyauthmethod" => proxy_auth(value).map(str::to_owned),
             "http.sslcainfo" if !value.is_empty() => Some(format!("cacert = {}", quoted(value))),
             "http.schannelcheckrevoke" if is_false(value) => Some("ssl-no-revoke".to_owned()),
-            "http.sslverify" if is_false(value) => Some("insecure".to_owned()),
+            "http.sslverify" if is_false(value) => Some(UNCHECKED_CERTIFICATES.to_owned()),
             _ => None,
         })
         .collect()
@@ -83,7 +109,7 @@ fn is_false(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::curl_options;
+    use super::{Follows, curl_options};
 
     fn settings(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
@@ -116,5 +142,15 @@ mod tests {
     #[test]
     fn turning_off_certificate_checks_in_git_turns_them_off_for_curl_too() {
         assert_eq!(curl_options(&settings(&[("http.sslverify", "no")])), ["insecure"]);
+    }
+
+    #[test]
+    fn an_update_keeps_the_proxy_but_never_skips_certificate_checks() {
+        let options = curl_options(&settings(&[("http.proxy", "http://proxy.corp:3128"), ("http.sslverify", "false")]));
+        assert_eq!(
+            Follows::GitConfigButAlwaysChecksCertificates.kept(options.clone()),
+            [r#"proxy = "http://proxy.corp:3128""#]
+        );
+        assert_eq!(Follows::GitConfig.kept(options.clone()), options);
     }
 }
