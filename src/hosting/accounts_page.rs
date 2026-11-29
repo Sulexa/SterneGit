@@ -17,8 +17,8 @@ use crate::ui::nodding_logo;
 use super::{
     failure::Fix,
     parts::{
-        Heading, account_avatar, boxed, chip, crumbs, definition, group, hot_row, method_label,
-        page, problem_line, row, server_name, slim_row,
+        Heading, UNENCRYPTED, account_avatar, boxed, chip, crumbs, definition, group, hot_row, is_unencrypted,
+        method_label, page, problem_line, row, server_name, slim_row,
     },
     remove::open_remove_account,
     settings_tab::{Page, ServerKeys, SettingsTab},
@@ -173,6 +173,9 @@ impl SettingsTab {
                             .child(div().font_semibold().child(shown))
                             .when(account.name.is_some(), |this| {
                                 this.child(div().text_color(muted).child(account.login.clone()))
+                            })
+                            .when(is_unencrypted(account.server.as_str()), |this| {
+                                this.child(chip(UNENCRYPTED, Some(cx.theme().yellow), cx))
                             }),
                     )
                     .child(second),

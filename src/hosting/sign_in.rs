@@ -26,7 +26,7 @@ use url::Url;
 use crate::ui::{Nodding as _, nodding_logo};
 use super::{
     failure::Trouble,
-    parts::{Note, Picker, field},
+    parts::{Note, Picker, UNENCRYPTED_ABOUT, field, is_unencrypted},
 };
 use crate::{
     accounts::{
@@ -447,12 +447,11 @@ impl SignIn {
             .gap_4()
             .child(field(SERVICE, picker, None, cx))
             .when_some(self.address_label(), |this, label| {
-                this.child(field(
-                    label,
-                    Input::new(&self.server),
-                    Some(Note::Plain("The address you open in the browser".into())),
-                    cx,
-                ))
+                let note = match is_unencrypted(&self.server.read(cx).value()) {
+                    true => Note::Warning(UNENCRYPTED_ABOUT.into()),
+                    false => Note::Plain("The address you open in the browser".into()),
+                };
+                this.child(field(label, Input::new(&self.server), Some(note), cx))
             })
             .child(v_flex().gap_2().children(rows))
             .into_any_element()
@@ -482,7 +481,7 @@ impl SignIn {
             .child(label_row)
             .child(Input::new(input))
             .children(note.map(|note| match note {
-                Note::Problem(text) | Note::Plain(text) => div().xs_text().text_color(cx.theme().red).child(text),
+                Note::Problem(text) | Note::Warning(text) | Note::Plain(text) => div().xs_text().text_color(cx.theme().red).child(text),
             }))
             .into_any_element()
     }

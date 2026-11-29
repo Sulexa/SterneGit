@@ -38,6 +38,14 @@ pub(crate) fn account_avatar(account: &Account, size: f32) -> impl IntoElement {
     identicon(account.id.as_str(), px(size))
 }
 
+pub(crate) const UNENCRYPTED: &str = "Unencrypted";
+pub(crate) const UNENCRYPTED_ABOUT: &str =
+    "This address isn't encrypted: your token and your code cross the network readable by anyone on it. Use https if the server offers it.";
+
+pub(crate) fn is_unencrypted(address: &str) -> bool {
+    address.trim().get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+}
+
 pub(crate) fn server_name(account: &Account) -> String {
     let host = account.server.host_str().unwrap_or_default();
     let path = account.server.path().trim_end_matches('/');
@@ -277,13 +285,14 @@ pub(crate) fn callout(icon: IconName, text: impl Into<SharedString>, color: Hsla
 
 pub(crate) enum Note {
     Plain(SharedString),
+    Warning(SharedString),
     Problem(SharedString),
 }
 
 pub(crate) fn field(label: impl Into<SharedString>, control: impl IntoElement, note: Option<Note>, cx: &App) -> Div {
     let label: SharedString = label.into();
     let theme = cx.theme();
-    let (muted, red) = (theme.muted_foreground, theme.red);
+    let (muted, yellow, red) = (theme.muted_foreground, theme.yellow, theme.red);
     v_flex()
         .min_w_0()
         .gap_1p5()
@@ -292,6 +301,7 @@ pub(crate) fn field(label: impl Into<SharedString>, control: impl IntoElement, n
         .when_some(note, |this, note| {
             let (text, color) = match note {
                 Note::Plain(text) => (text, muted),
+                Note::Warning(text) => (text, yellow),
                 Note::Problem(text) => (text, red),
             };
             this.child(div().min_w_0().xs_text().text_color(color).child(text))
@@ -379,6 +389,20 @@ pub(crate) fn toggle_pair(
 pub(crate) fn hot_row(id: impl Into<ElementId>, cx: &App) -> gpui_kit::Stateful<Div> {
     let hover = cx.theme().list_hover;
     row().id(id).hover(move |style| style.bg(hover))
+}
+
+#[cfg(test)]
+mod unencrypted_tests {
+    use super::is_unencrypted;
+
+    #[test]
+    fn only_an_http_address_is_unencrypted() {
+        assert!(is_unencrypted("http://devops.example:8080/tfs"));
+        assert!(is_unencrypted("  HTTP://devops.example"));
+        for encrypted in ["https://github.acme.dev", "github.acme.dev", "httpx://a", "", "http:/"] {
+            assert!(!is_unencrypted(encrypted), "{encrypted}");
+        }
+    }
 }
 
 #[cfg(test)]
