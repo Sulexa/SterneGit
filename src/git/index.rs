@@ -90,13 +90,13 @@ impl Repo {
             Version::Incoming => "--theirs",
         };
         let names = nul_separated([change.name_as_git_wrote_it()]);
-        if self
-            .update_index(&["checkout", side], Some(names), None)
-            .is_err()
-        {
-            let on_disk = self.location.join(change.exact_path());
-            if on_disk.exists() {
-                std::fs::remove_file(on_disk)?;
+        match self.has_conflict_version(version, change.exact_path()) {
+            true => self.update_index(&["checkout", side], Some(names), None)?,
+            false => {
+                let on_disk = self.location.join(change.exact_path());
+                if on_disk.exists() {
+                    std::fs::remove_file(on_disk)?;
+                }
             }
         }
         self.stage(&Scope::Files(vec![change.clone()]))
@@ -138,7 +138,7 @@ mod tests {
     use anyhow::Result;
 
     use super::Scope;
-    use crate::git::{ChangeKind, FilePatch, Side, scratch::ScratchRepo};
+    use crate::git::{ChangeKind, FilePatch, Side, Version, scratch::ScratchRepo};
 
     fn added_and_removed(patch: &FilePatch) -> (usize, usize) {
         let FilePatch::Diff { text, .. } = patch else {
@@ -314,6 +314,48 @@ mod tests {
         assert_eq!(read(&scratch, "a.txt")?, "one\n");
         assert_eq!(read(&scratch, "b.txt")?, "one\n");
         assert!(!scratch.dir.join("loose.txt").exists());
+        Ok(())
+    }
+
+    fn deleted_here_changed_there(label: &str) -> Result<ScratchRepo> {
+        let scratch = ScratchRepo::new(label)?;
+        scratch.write("a.txt", "base\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        scratch.commit("base")?;
+        scratch.git(&["switch", "--quiet", "--create", "theirs"])?;
+        scratch.write("a.txt", "theirs\n")?;
+        scratch.git(&["commit", "--quiet", "-am", "theirs"])?;
+        scratch.git(&["switch", "--quiet", "-"])?;
+        scratch.git(&["rm", "--quiet", "a.txt"])?;
+        scratch.commit("ours")?;
+        let _ = scratch.git(&["merge", "--quiet", "theirs"]);
+        Ok(scratch)
+    }
+
+    #[test]
+    fn keeping_the_side_that_deleted_the_file_deletes_it() -> Result<()> {
+        let scratch = deleted_here_changed_there("keep-deleted-side")?;
+        let (repo, _) = scratch.open()?;
+        let conflicted = repo.status()?.conflicted[0].clone();
+        repo.keep(&conflicted, Version::Current)?;
+        assert!(!scratch.dir.join("a.txt").exists());
+        assert!(repo.status()?.conflicted.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn keeping_a_side_that_has_the_file_never_deletes_it_when_the_checkout_fails() -> Result<()> {
+        let scratch = deleted_here_changed_there("keep-failed-checkout")?;
+        let (repo, _) = scratch.open()?;
+        let conflicted = repo.status()?.conflicted[0].clone();
+        let lock = scratch.dir.join(".git").join("index.lock");
+        std::fs::write(&lock, "")?;
+        assert!(repo.keep(&conflicted, Version::Incoming).is_err());
+        std::fs::remove_file(&lock)?;
+        assert_eq!(read(&scratch, "a.txt")?, "theirs\n");
+        repo.keep(&conflicted, Version::Incoming)?;
+        assert_eq!(read(&scratch, "a.txt")?, "theirs\n");
+        assert!(repo.status()?.conflicted.is_empty());
         Ok(())
     }
 

@@ -87,6 +87,18 @@ impl Repo {
         self.resolve_lfs(self.file_bytes(revision, path)?)
     }
 
+    pub(crate) fn has_conflict_version(&self, version: Version, path: &OsStr) -> bool {
+        let Some(spec) = Revision::Conflict(version).spec(path) else {
+            return false;
+        };
+        run(
+            self.location(),
+            &[OsStr::new(READ_ONLY), OsStr::new("rev-parse"), OsStr::new("--verify"), OsStr::new("--quiet"), &spec],
+            Exit::Success,
+        )
+        .is_ok()
+    }
+
     pub(crate) fn conflict_base(&self, path: &OsStr) -> Option<Vec<u8>> {
         let mut spec = OsString::from(":1:");
         spec.push(path);
