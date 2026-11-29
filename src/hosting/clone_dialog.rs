@@ -335,7 +335,7 @@ impl CloneForm {
         match (&self.source, &self.listing, self.selected) {
             (Source::Url, ..) => name_in_url(&self.url.read(cx).value()),
             (Source::Account(_), Some(Listing::Shown { items, .. }), Some(ix)) => {
-                items.get(ix).map_or_else(String::new, |item| item.repo.name.clone())
+                items.get(ix).map_or_else(String::new, |item| folder_name(&item.repo.name))
             }
             _ => String::new(),
         }
@@ -811,9 +811,27 @@ pub(crate) fn open_clone_dialog(
     window.defer(cx, move |window, cx| url.update(cx, |state, cx| state.focus(window, cx)));
 }
 
+fn folder_name(repository: &str) -> String {
+    repository
+        .rsplit(['/', '\\', ':'])
+        .next()
+        .filter(|last| !matches!(*last, "." | ".."))
+        .unwrap_or_default()
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{name_in_url, ssh_host};
+    use super::{folder_name, name_in_url, ssh_host};
+
+    #[test]
+    fn a_repository_name_from_a_server_names_one_folder_and_no_path() {
+        assert_eq!(folder_name("connectors"), "connectors");
+        assert_eq!(folder_name("../../Startup/x"), "x");
+        assert_eq!(folder_name("..\\..\\Startup\\x"), "x");
+        assert_eq!(folder_name("C:\\Startup"), "Startup");
+        assert_eq!(folder_name("team/.."), "");
+    }
 
     #[test]
     fn the_folder_is_named_after_the_last_part_of_the_url() {

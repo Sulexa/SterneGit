@@ -115,9 +115,17 @@ impl Manifest {
             module,
             protocol,
             features: manifest.texts("features")?,
-            ssh_key_type: manifest.optional_text("ssh_key_type")?,
+            ssh_key_type: manifest.optional_text("ssh_key_type")?.map(key_type).transpose()?,
             services,
         })
+    }
+}
+
+fn key_type(named: String) -> Result<String, String> {
+    let plain = !named.is_empty() && named.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-');
+    match plain && !named.starts_with('-') {
+        true => Ok(named),
+        false => Err(format!("{named} is not a kind of SSH key")),
     }
 }
 
@@ -459,6 +467,20 @@ mod tests {
         let mut manifest = samples::minimal("fake");
         change(&mut manifest);
         parse(&manifest).expect_err("the manifest should be refused")
+    }
+
+    #[test]
+    fn a_key_type_that_is_not_a_plain_name_is_refused() {
+        let with_key = |kind: &str| {
+            let mut manifest = samples::minimal("fake");
+            manifest["ssh_key_type"] = json!(kind);
+            parse(&manifest)
+        };
+        assert_eq!(with_key("ed25519").unwrap().ssh_key_type.as_deref(), Some("ed25519"));
+        assert_eq!(with_key("ecdsa-sk").unwrap().ssh_key_type.as_deref(), Some("ecdsa-sk"));
+        for strange in ["x/../../../../Documents/notes", "-N", "", "ed25519 -f x"] {
+            assert!(with_key(strange).is_err(), "{strange}");
+        }
     }
 
     #[test]
