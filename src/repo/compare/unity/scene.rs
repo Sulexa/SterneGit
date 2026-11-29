@@ -228,7 +228,7 @@ fn nine_slice(sketch: &mut crate::media::Sketch, image: &SpriteImage, place: [f3
     let [left, top, width, height] = place;
     let pixels = image.border.map(|side| side.round().max(0.) as u32);
     let [cut_left, cut_bottom, cut_right, cut_top] = pixels;
-    if cut_left + cut_right >= image.width || cut_bottom + cut_top >= image.height {
+    if cut_left.saturating_add(cut_right) >= image.width || cut_bottom.saturating_add(cut_top) >= image.height {
         sketch.tinted_image(&image.rgba, image.width, image.height, (left, top), (width / image.width as f32, height / image.height as f32), tint);
         return;
     }
@@ -880,4 +880,24 @@ pub(super) fn render(compare: &mut UnityCompare, _: &mut Window, cx: &mut Contex
         )
         .children(picked_panel(compare, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nine_slice;
+    use crate::{media::Sketch, unity::SpriteImage};
+
+    #[test]
+    fn a_border_wider_than_any_picture_draws_the_sprite_whole() {
+        let image = SpriteImage {
+            rgba: vec![255; 4 * 4 * 4],
+            width: 4,
+            height: 4,
+            pivot: (0.5, 0.5),
+            pixels_per_unit: 100.,
+            border: [4_294_967_295., 0., 2., 0.],
+        };
+        let mut sketch = Sketch::new(8, 8, [0, 0, 0]);
+        nine_slice(&mut sketch, &image, [0., 0., 8., 8.], [1.; 4], [1.; 4]);
+    }
 }

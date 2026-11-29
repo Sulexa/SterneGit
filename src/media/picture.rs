@@ -2,12 +2,14 @@ use std::io::Cursor;
 
 use anyhow::{Context as _, Result, bail};
 use image::{
-    ColorType, DynamicImage, ImageFormat,
+    ColorType, DynamicImage, ImageDecoder, ImageFormat,
     codecs::{
         bmp::BmpDecoder, gif::GifDecoder, ico::IcoDecoder, jpeg::JpegDecoder, png::PngDecoder,
         qoi::QoiDecoder, tga::TgaDecoder, webp::WebPDecoder,
     },
 };
+
+const MOST_PIXELS: u64 = 16_384 * 16_384;
 
 pub(crate) struct Picture {
     pub(crate) width: u32,
@@ -81,17 +83,25 @@ impl Picture {
     }
 }
 
+fn drawable(decoder: impl ImageDecoder) -> Result<DynamicImage> {
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MOST_PIXELS {
+        bail!("It is {width} × {height} px, more than SterneGit draws");
+    }
+    Ok(DynamicImage::from_decoder(decoder)?)
+}
+
 fn decoded(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage> {
     let reader = Cursor::new(bytes);
     Ok(match format {
-        ImageFormat::Png => DynamicImage::from_decoder(PngDecoder::new(reader)?)?,
-        ImageFormat::Jpeg => DynamicImage::from_decoder(JpegDecoder::new(reader)?)?,
-        ImageFormat::Gif => DynamicImage::from_decoder(GifDecoder::new(reader)?)?,
-        ImageFormat::WebP => DynamicImage::from_decoder(WebPDecoder::new(reader)?)?,
-        ImageFormat::Bmp => DynamicImage::from_decoder(BmpDecoder::new(reader)?)?,
-        ImageFormat::Tga => DynamicImage::from_decoder(TgaDecoder::new(reader)?)?,
-        ImageFormat::Ico => DynamicImage::from_decoder(IcoDecoder::new(reader)?)?,
-        ImageFormat::Qoi => DynamicImage::from_decoder(QoiDecoder::new(reader)?)?,
+        ImageFormat::Png => drawable(PngDecoder::new(reader)?)?,
+        ImageFormat::Jpeg => drawable(JpegDecoder::new(reader)?)?,
+        ImageFormat::Gif => drawable(GifDecoder::new(reader)?)?,
+        ImageFormat::WebP => drawable(WebPDecoder::new(reader)?)?,
+        ImageFormat::Bmp => drawable(BmpDecoder::new(reader)?)?,
+        ImageFormat::Tga => drawable(TgaDecoder::new(reader)?)?,
+        ImageFormat::Ico => drawable(IcoDecoder::new(reader)?)?,
+        ImageFormat::Qoi => drawable(QoiDecoder::new(reader)?)?,
         _ => bail!("SterneGit doesn't draw {} pictures", format_name(format)),
     })
 }
@@ -153,6 +163,29 @@ mod tests {
         assert_eq!(picture.color, "RGBA, 8 bits");
         assert_eq!(picture.pixel(1, 0), [0, 0, 255, 128]);
         assert_eq!(picture.bytes, png.len());
+    }
+
+    fn chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let named: Vec<u8> = name.iter().chain(data).copied().collect();
+        let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+        chunk.extend_from_slice(&named);
+        chunk.extend_from_slice(&crc32fast::hash(&named).to_be_bytes());
+        chunk
+    }
+
+    #[test]
+    fn a_small_file_claiming_a_huge_picture_is_refused_before_it_is_decoded() {
+        let mut header = 50_000u32.to_be_bytes().to_vec();
+        header.extend_from_slice(&50_000u32.to_be_bytes());
+        header.extend_from_slice(&[8, 0, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &header));
+        png.extend(chunk(b"IDAT", &[]));
+        let error = Picture::decode(&png, Some("png")).err().map(|error| format!("{error:#}"));
+        assert_eq!(
+            error.as_deref(),
+            Some("Couldn't read this PNG picture: It is 50000 × 50000 px, more than SterneGit draws")
+        );
     }
 
     #[test]
