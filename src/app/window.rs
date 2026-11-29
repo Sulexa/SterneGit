@@ -51,6 +51,7 @@ use crate::{
 };
 
 const CHECK_FOR_OUTSIDE_CHANGES_EVERY: Duration = Duration::from_secs(3);
+const CHECKS_BEHIND_OTHER_WINDOWS_ARE_EVERY: u32 = 5;
 const FETCH_IN_THE_BACKGROUND_EVERY: Duration = Duration::from_secs(5 * 60);
 const FETCH_ON_RETURN_UNLESS_FETCHED_WITHIN: Duration = Duration::from_secs(60);
 const SLEPT_IF_A_CHECK_WAITED: Duration = Duration::from_secs(30);
@@ -95,6 +96,8 @@ pub(crate) struct SterneGit {
     menu_bar: Option<Entity<AppMenuBar>>,
     announced: BTreeSet<ConnectorId>,
     asked_check: Option<usize>,
+    in_front: bool,
+    checks_skipped_behind: u32,
     _poll: Task<()>,
     _activation: Subscription,
     _connectors: Subscription,
@@ -129,7 +132,8 @@ impl SterneGit {
             }
         });
         let activation = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            this.in_front = window.is_window_active();
+            if this.in_front {
                 this.catch_up(cx);
             }
         });
@@ -146,6 +150,8 @@ impl SterneGit {
             menu_bar,
             announced: BTreeSet::new(),
             asked_check: None,
+            in_front: window.is_window_active(),
+            checks_skipped_behind: 0,
             _poll: poll,
             _activation: activation,
             _connectors: connectors,
@@ -187,12 +193,17 @@ impl SterneGit {
             updates::retry_after_network_failure(cx);
         }
         let active = self.tabs.active_index();
+        let looks_for_changes = self.in_front || self.checks_skipped_behind + 1 >= CHECKS_BEHIND_OTHER_WINDOWS_ARE_EVERY;
+        self.checks_skipped_behind = match looks_for_changes {
+            true => 0,
+            false => self.checks_skipped_behind + 1,
+        };
         for (ix, tab) in self.tabs.iter().enumerate() {
             let Some(repository) = tab.repository() else {
                 continue;
             };
             repository.update(cx, |repository, cx| {
-                if ix == active {
+                if ix == active && looks_for_changes {
                     repository.check_for_changes(cx);
                 }
                 if network_came_back {
