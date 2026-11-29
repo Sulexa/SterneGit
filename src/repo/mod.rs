@@ -1987,7 +1987,7 @@ impl RepoView {
         let conflicts = repository
             .changes()
             .map_or(0, |changes| changes.conflicted.len());
-        let flow = repository.finish_plan().map(|plan| {
+        let flow = repository.finish_plan().filter(|plan| plan.stopped_on(&underway)).map(|plan| {
             SharedString::from(format!(
                 "Finishing {}, step {} of {}",
                 plan.finish.branch,

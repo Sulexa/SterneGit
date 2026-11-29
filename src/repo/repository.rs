@@ -1178,18 +1178,15 @@ impl Repository {
             operation::finish_failed(&underway, finish),
             move |repo| match finish {
                 Finish::Continue => {
-                    let continued = repo.continue_underway()?;
-                    if continued == git::Continued::StoppedAgain {
-                        return Ok(operation::continued(&underway, continued));
-                    }
-                    Ok(match repo.finish_the_rest(true)? {
+                    let (continued, finished) = repo.continue_underway_and_finish()?;
+                    Ok(match finished {
                         Some((plan, finished)) => operation::flow_finished(&plan.finish, finished),
                         None => operation::continued(&underway, continued),
                     })
                 }
                 Finish::Abort => {
-                    let carried = repo.abort_underway()?;
-                    Ok(match repo.drop_finish()? {
+                    let (carried, dropped) = repo.abort_underway_and_finish()?;
+                    Ok(match dropped {
                         Some((plan, set_aside)) => operation::flow_aborted(&plan, carried, set_aside),
                         None => operation::aborted(&underway, carried),
                     })

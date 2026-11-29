@@ -83,9 +83,9 @@ pub(crate) use stash::{Carried, Stash};
 pub(crate) use side_files::{SideFiles, side_label};
 pub(crate) use status::{ChangeKind, FileChange, Side, WorkingChanges};
 pub(crate) use tag::{TagPushed, new_tag_name};
-pub(crate) use underway::{Continued, Picking, Rebasing, Replay, Underway};
+pub(crate) use underway::{Continued, Merging, Picking, Rebasing, Replay, Underway};
 #[cfg(test)]
-pub(crate) use underway::{Merging, Place, Replaying};
+pub(crate) use underway::{Place, Replaying};
 pub(crate) use version::{Conflicted, Revision, Version};
 pub(crate) use worktree::{
     FolderLeft, Worktree, WorktreeChanges, WorktreeStart, changes_elsewhere, folder_is_free,

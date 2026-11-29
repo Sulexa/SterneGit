@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use super::{
-    Carried, Merged, Pushed, Repo,
+    Carried, Continued, Merged, Pushed, Repo,
     command::{Exit, run, run_text},
     remote::head_commit,
 };
@@ -117,6 +117,30 @@ impl Repo {
             plan.next += 1;
         }
         Ok(Some((plan.clone(), self.run_finish(plan)?)))
+    }
+
+    pub(crate) fn continue_underway_and_finish(&self) -> Result<(Continued, Option<(FinishPlan, Finished)>)> {
+        let stopped_the_finish = self.finish_stopped_on_underway();
+        let continued = self.continue_underway()?;
+        if continued == Continued::StoppedAgain || !stopped_the_finish {
+            return Ok((continued, None));
+        }
+        Ok((continued, self.finish_the_rest(true)?))
+    }
+
+    pub(crate) fn abort_underway_and_finish(&self) -> Result<(Carried, Option<(FinishPlan, Carried)>)> {
+        let stopped_the_finish = self.finish_stopped_on_underway();
+        let carried = self.abort_underway()?;
+        match stopped_the_finish {
+            true => Ok((carried, self.drop_finish()?)),
+            false => Ok((carried, None)),
+        }
+    }
+
+    fn finish_stopped_on_underway(&self) -> bool {
+        self.underway()
+            .zip(self.pending_finish())
+            .is_some_and(|(underway, plan)| plan.stopped_on(&underway))
     }
 
     pub(crate) fn drop_finish(&self) -> Result<Option<(FinishPlan, Carried)>> {
@@ -288,7 +312,7 @@ mod tests {
     use super::Finished;
     use crate::{
         flow::{Finish, Flow, Kind, Place},
-        git::{MergeMode, scratch::ScratchRepo},
+        git::{Carried, Continued, MergeMode, scratch::ScratchRepo},
     };
 
     fn with_develop(label: &str) -> Result<ScratchRepo> {
@@ -428,6 +452,67 @@ mod tests {
         assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
         assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
         assert_eq!(scratch.git(&["stash", "list"])?, "");
+        Ok(())
+    }
+
+    fn failed_release_then_conflicting_pick(label: &str) -> Result<ScratchRepo> {
+        let scratch = with_develop(label)?;
+        scratch.git(&["switch", "--quiet", "--create=release/1.0", "develop"])?;
+        scratch.commit("bump")?;
+        let release = finish("release/1.0", "release", &["missing", "develop"], Some("v1.0"));
+        assert!(scratch.open()?.0.finish_flow_branch(&release).is_err());
+        assert_eq!(scratch.open()?.0.pending_finish().map(|plan| plan.next), Some(0));
+        scratch.git(&["switch", "--quiet", "--create=side", "develop"])?;
+        scratch.write("a.txt", "side\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "side"])?;
+        scratch.git(&["switch", "--quiet", "develop"])?;
+        scratch.write("a.txt", "develop\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "develop"])?;
+        assert!(scratch.git(&["cherry-pick", "side"]).is_err());
+        Ok(scratch)
+    }
+
+    #[test]
+    fn continuing_another_operation_leaves_a_stopped_finish_where_it_was() -> Result<()> {
+        let scratch = failed_release_then_conflicting_pick("flow-finish-other-continue")?;
+        scratch.write("a.txt", "both\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        let (continued, finished) = scratch.open()?.0.continue_underway_and_finish()?;
+        assert_eq!(continued, Continued::Finished(Carried::Along));
+        assert_eq!(finished, None);
+        assert_eq!(scratch.open()?.0.pending_finish().map(|plan| plan.next), Some(0));
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "release/1.0"]).is_ok());
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "v1.0"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn aborting_another_operation_keeps_a_stopped_finish() -> Result<()> {
+        let scratch = failed_release_then_conflicting_pick("flow-finish-other-abort")?;
+        let (_, dropped) = scratch.open()?.0.abort_underway_and_finish()?;
+        assert_eq!(dropped, None);
+        assert_eq!(scratch.open()?.0.pending_finish().map(|plan| plan.next), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn continuing_the_finishs_own_merge_runs_the_rest() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-own-continue")?;
+        scratch.write("a.txt", "fix and other\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        let (_, finished) = scratch.open()?.0.continue_underway_and_finish()?;
+        assert!(matches!(finished, Some((_, Finished::Done { .. }))), "{finished:?}");
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn aborting_the_finishs_own_merge_drops_the_finish() -> Result<()> {
+        let scratch = stopped_hotfix("flow-finish-own-abort")?;
+        let (_, dropped) = scratch.open()?.0.abort_underway_and_finish()?;
+        assert!(dropped.is_some());
+        assert_eq!(scratch.open()?.0.pending_finish(), None);
+        assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
         Ok(())
     }
 

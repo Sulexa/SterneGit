@@ -2,7 +2,7 @@ use gix::ObjectId;
 use serde::{Deserialize, Serialize};
 
 use super::{read_mode, saved_mode};
-use crate::git::MergeMode;
+use crate::git::{MergeMode, Merging, Underway};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Finish {
@@ -95,6 +95,22 @@ impl FinishPlan {
     pub(crate) fn done(&self) -> Vec<Step> {
         self.finish.steps().into_iter().take(self.next).collect()
     }
+
+    pub(crate) fn stopped_on(&self, underway: &Underway) -> bool {
+        let Some(Step::Merge { into, mode }) = self.left().into_iter().next() else {
+            return false;
+        };
+        let branch = &self.finish.branch;
+        let merges_here = |merging: &Merging| merging.from == *branch && merging.into == into;
+        match (mode, underway) {
+            (MergeMode::Squash, Underway::Squash(merging)) => merges_here(merging),
+            (MergeMode::RebaseThenFastForward, Underway::Replay(replay)) => {
+                replay.from == *branch && replay.picking.branch == into
+            }
+            (MergeMode::FastForwardIfPossible | MergeMode::MergeCommit, Underway::Merge(merging)) => merges_here(merging),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +165,7 @@ mod tests {
     use gix::ObjectId;
 
     use super::{Finish, FinishPlan, Step};
-    use crate::git::MergeMode;
+    use crate::git::{MergeMode, Merging, Picking, Replay, Replaying, Underway};
 
     fn release() -> Finish {
         Finish {
@@ -205,6 +221,40 @@ mod tests {
         assert_eq!(plan.left().len(), 2);
         assert_eq!(plan.done().len(), 3);
         assert_eq!(FinishPlan::read("{ not json"), None);
+    }
+
+    #[test]
+    fn a_plan_stopped_on_its_merge_owns_only_that_merge() {
+        let merging = |from: &str, into: &str| Merging {
+            from: from.to_owned(),
+            into: into.to_owned(),
+        };
+        let mut plan = FinishPlan::of(release());
+        assert!(plan.stopped_on(&Underway::Merge(merging("release/1.0", "main"))));
+        assert!(!plan.stopped_on(&Underway::Merge(merging("release/1.0", "develop"))));
+        assert!(!plan.stopped_on(&Underway::Merge(merging("hotfix/1.0.1", "main"))));
+        assert!(!plan.stopped_on(&Underway::Squash(merging("release/1.0", "main"))));
+        plan.next = 1;
+        assert!(!plan.stopped_on(&Underway::Merge(merging("release/1.0", "main"))));
+        plan.next = 2;
+        assert!(plan.stopped_on(&Underway::Merge(merging("release/1.0", "develop"))));
+        plan.finish.merges[1].1 = MergeMode::Squash;
+        assert!(plan.stopped_on(&Underway::Squash(merging("release/1.0", "develop"))));
+        assert!(!plan.stopped_on(&Underway::Merge(merging("release/1.0", "develop"))));
+        let replay = Underway::Replay(Replay {
+            from: "release/1.0".to_owned(),
+            picking: Picking {
+                branch: "develop".to_owned(),
+                commit: Replaying {
+                    id: "abc1234".to_owned(),
+                    subject: "bump".to_owned(),
+                },
+                place: None,
+            },
+        });
+        assert!(!plan.stopped_on(&replay));
+        plan.finish.merges[1].1 = MergeMode::RebaseThenFastForward;
+        assert!(plan.stopped_on(&replay));
     }
 
     #[test]
