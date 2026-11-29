@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 
-use super::{access::Access, text::decode};
+use super::{access::Access, family::Family, text::decode};
 
 pub(crate) const READ_ONLY: &str = "--no-optional-locks";
 pub(crate) const UNIQUE_LINES_FIRST: &str = "--histogram";
@@ -16,7 +16,13 @@ const NO_EDITOR: &str = ":";
 const GIT_MISSING: &str = "Couldn't run git. Is it installed and on PATH?";
 const STOPPED: &str = "Stopped before it finished";
 
-static REACHING_A_REMOTE: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
+static REACHING_A_REMOTE: Mutex<Vec<Reaching>> = Mutex::new(Vec::new());
+
+struct Reaching {
+    place: PathBuf,
+    id: u32,
+    family: Family,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
@@ -49,14 +55,14 @@ pub(crate) fn run_with_access<A: AsRef<OsStr>>(
     all.extend(args.iter().map(|arg| arg.as_ref().to_owned()));
     let mut command = git(location, &all);
     command.envs(access.environment()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    heading_its_own_processes(&mut command);
+    Family::heading(&mut command);
     let child = command.spawn().context(GIT_MISSING)?;
     let id = child.id();
-    reaching_a_remote().push((location.to_owned(), id));
+    reaching_a_remote().push(Reaching { place: location.to_owned(), id, family: Family::of(&child) });
     let output = child.wait_with_output();
     let mut reaching = reaching_a_remote();
-    let ran_to_its_end = reaching.iter().any(|(_, known)| *known == id);
-    reaching.retain(|(_, known)| *known != id);
+    let ran_to_its_end = reaching.iter().any(|known| known.id == id);
+    reaching.retain(|known| known.id != id);
     drop(reaching);
     if !ran_to_its_end {
         bail!(STOPPED);
@@ -64,47 +70,18 @@ pub(crate) fn run_with_access<A: AsRef<OsStr>>(
     checked(output?, exit)
 }
 
-fn reaching_a_remote() -> MutexGuard<'static, Vec<(PathBuf, u32)>> {
+fn reaching_a_remote() -> MutexGuard<'static, Vec<Reaching>> {
     REACHING_A_REMOTE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn stop_reaching_a_remote(location: &Path) -> bool {
     let mut reaching = reaching_a_remote();
-    let stopped: Vec<u32> = reaching.iter().filter(|(place, _)| place == location).map(|(_, id)| *id).collect();
-    reaching.retain(|(place, _)| place != location);
+    let stopped: Vec<Reaching> = reaching.extract_if(.., |known| known.place == location).collect();
     drop(reaching);
-    for id in &stopped {
-        stop_with_its_children(*id);
+    for known in &stopped {
+        known.family.stop();
     }
     !stopped.is_empty()
-}
-
-#[cfg(windows)]
-fn heading_its_own_processes(_: &mut Command) {}
-
-#[cfg(not(windows))]
-fn heading_its_own_processes(command: &mut Command) {
-    use std::os::unix::process::CommandExt as _;
-    command.process_group(0);
-}
-
-#[cfg(windows)]
-fn stop_with_its_children(id: u32) {
-    let mut taskkill = Command::new("taskkill");
-    taskkill
-        .args(["/PID", &id.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    without_console_window(&mut taskkill);
-    let _ = taskkill.status();
-}
-
-#[cfg(not(windows))]
-fn stop_with_its_children(id: u32) {
-    if let Ok(group) = i32::try_from(id) {
-        unsafe { libc::kill(-group, libc::SIGTERM) };
-    }
 }
 
 pub(crate) fn run_with_input<A: AsRef<OsStr>>(
@@ -199,7 +176,10 @@ pub(crate) fn without_console_window(_: &mut Command) {}
 mod tests {
     use anyhow::Result;
 
-    use std::time::{Duration, Instant};
+    use std::{
+        thread::JoinHandle,
+        time::{Duration, Instant},
+    };
 
     use super::{Exit, STOPPED, installed_version, run, run_with_access, stop_reaching_a_remote};
     use crate::git::{Access, scratch::ScratchRepo};
@@ -213,21 +193,44 @@ mod tests {
     #[test]
     fn git_reaching_a_remote_can_be_stopped_with_the_processes_it_started() -> Result<()> {
         let scratch = ScratchRepo::new("stopped-while-reaching")?;
-        let location = scratch.dir.clone();
         let started = Instant::now();
-        let waiting = std::thread::spawn({
-            let location = location.clone();
-            move || run_with_access(&location, &Access::default(), &["-c", "alias.wait=!sleep 60", "wait"], Exit::Success)
-        });
-        while !stop_reaching_a_remote(&location) {
+        let waiting = reaching(&scratch, "!sleep 60");
+        stop_once_started(&scratch, started);
+        assert_stopped_early(waiting, started);
+        assert!(!stop_reaching_a_remote(&scratch.dir));
+        Ok(())
+    }
+
+    #[test]
+    fn a_process_that_outlived_the_one_that_started_it_is_stopped_too() -> Result<()> {
+        let scratch = ScratchRepo::new("stopped-after-its-parent")?;
+        let started = Instant::now();
+        let waiting = reaching(&scratch, "!sleep 60 & sleep 1");
+        std::thread::sleep(Duration::from_secs(3));
+        stop_once_started(&scratch, started);
+        assert_stopped_early(waiting, started);
+        Ok(())
+    }
+
+    fn reaching(scratch: &ScratchRepo, alias: &str) -> JoinHandle<Result<Vec<u8>>> {
+        let location = scratch.dir.clone();
+        let alias = format!("alias.wait={alias}");
+        std::thread::spawn(move || {
+            run_with_access(&location, &Access::default(), &["-c", &alias, "wait"], Exit::Success)
+        })
+    }
+
+    fn stop_once_started(scratch: &ScratchRepo, started: Instant) {
+        while !stop_reaching_a_remote(&scratch.dir) {
             assert!(started.elapsed() < Duration::from_secs(20), "git never started");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn assert_stopped_early(waiting: JoinHandle<Result<Vec<u8>>>, started: Instant) {
         let stopped = waiting.join().unwrap().unwrap_err();
         assert_eq!(stopped.to_string(), STOPPED);
         assert!(started.elapsed() < Duration::from_secs(40));
-        assert!(!stop_reaching_a_remote(&location));
-        Ok(())
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod commit;
 mod context;
 mod credential;
 mod facts;
+mod family;
 mod file_history;
 mod flow;
 mod graph;
