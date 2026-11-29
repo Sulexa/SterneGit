@@ -146,13 +146,12 @@ impl Repo {
 
     fn squash_in(&self, revision: &str) -> Result<(Merged, Carried)> {
         let message = squash_message(revision, &self.subjects_only_on(revision)?);
-        let set_aside = self.set_aside_until_done()?;
-        let bring_back = |this: &Self| if set_aside { this.bring_back_set_aside() } else { Ok(Carried::Along) };
+        self.set_aside_for_the_operation()?;
         match self.try_squash(revision, &message) {
             Ok(Merged::Stopped) => Ok((Merged::Stopped, Carried::Along)),
-            Ok(merged) => Ok((merged, bring_back(self)?)),
+            Ok(merged) => Ok((merged, self.bring_back_what_the_operation_set_aside()?)),
             Err(error) => {
-                bring_back(self)?;
+                self.bring_back_what_the_operation_set_aside()?;
                 Err(error)
             }
         }

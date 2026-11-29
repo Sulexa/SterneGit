@@ -1,3 +1,4 @@
+use gix::ObjectId;
 use serde::{Deserialize, Serialize};
 
 use super::{read_mode, saved_mode};
@@ -19,7 +20,7 @@ pub(crate) struct Finish {
 pub(crate) struct FinishPlan {
     pub(crate) finish: Finish,
     pub(crate) next: usize,
-    pub(crate) set_aside: bool,
+    pub(crate) set_aside: Option<ObjectId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,7 +35,8 @@ struct SavedPlan {
     #[serde(default)]
     merged_on_server: bool,
     next: usize,
-    set_aside: bool,
+    #[serde(default)]
+    set_aside_stash: Option<String>,
 }
 
 impl FinishPlan {
@@ -50,7 +52,7 @@ impl FinishPlan {
             remote: finish.remote.clone(),
             merged_on_server: finish.merged_on_server,
             next: self.next,
-            set_aside: self.set_aside,
+            set_aside_stash: self.set_aside.map(|id| id.to_string()),
         };
         serde_json::to_string_pretty(&saved).unwrap_or_default()
     }
@@ -59,7 +61,7 @@ impl FinishPlan {
         Self {
             finish,
             next: 0,
-            set_aside: false,
+            set_aside: None,
         }
     }
 
@@ -82,7 +84,7 @@ impl FinishPlan {
                 merged_on_server: saved.merged_on_server,
             },
             next: saved.next,
-            set_aside: saved.set_aside,
+            set_aside: saved.set_aside_stash.and_then(|hex| ObjectId::from_hex(hex.as_bytes()).ok()),
         })
     }
 
@@ -144,6 +146,8 @@ impl Finish {
 
 #[cfg(test)]
 mod tests {
+    use gix::ObjectId;
+
     use super::{Finish, FinishPlan, Step};
     use crate::git::MergeMode;
 
@@ -195,7 +199,7 @@ mod tests {
         let plan = FinishPlan {
             finish: release(),
             next: 3,
-            set_aside: true,
+            set_aside: Some(ObjectId::null(gix::hash::Kind::Sha1)),
         };
         assert_eq!(FinishPlan::read(&plan.saved()), Some(plan.clone()));
         assert_eq!(plan.left().len(), 2);

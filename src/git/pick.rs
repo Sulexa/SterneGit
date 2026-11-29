@@ -52,14 +52,13 @@ impl Repo {
     }
 
     fn pick_several(&self, args: &[&str]) -> Result<(Picked, Carried)> {
-        let set_aside = self.set_aside_until_done()?;
-        let bring_back = |this: &Self| if set_aside { this.bring_back_set_aside() } else { Ok(Carried::Along) };
+        self.set_aside_for_the_operation()?;
         match self.try_pick(args) {
             Ok(Picked::Stopped) => Ok((Picked::Stopped, Carried::Along)),
-            Ok(picked) => Ok((picked, bring_back(self)?)),
+            Ok(picked) => Ok((picked, self.bring_back_what_the_operation_set_aside()?)),
             Err(error) => {
                 self.forget_unstarted_sequence(args[0]);
-                bring_back(self)?;
+                self.bring_back_what_the_operation_set_aside()?;
                 Err(error)
             }
         }
@@ -72,6 +71,7 @@ impl Repo {
     }
 
     fn pick(&self, args: &[&str]) -> Result<(Picked, Carried)> {
+        self.remember_set_aside(None)?;
         match self.try_pick(args) {
             Err(error) if is_changes_in_the_way(&error) => {
                 self.pick_with_changes_set_aside(args, error)
@@ -85,14 +85,14 @@ impl Repo {
         args: &[&str],
         in_the_way: anyhow::Error,
     ) -> Result<(Picked, Carried)> {
-        if !self.set_aside_until_done()? {
+        if self.set_aside_for_the_operation()?.is_none() {
             return Err(in_the_way);
         }
         match self.try_pick(args) {
             Ok(Picked::Stopped) => Ok((Picked::Stopped, Carried::Along)),
-            Ok(picked) => Ok((picked, self.bring_back_set_aside()?)),
+            Ok(picked) => Ok((picked, self.bring_back_what_the_operation_set_aside()?)),
             Err(error) => {
-                self.bring_back_set_aside()?;
+                self.bring_back_what_the_operation_set_aside()?;
                 Err(error)
             }
         }
@@ -240,6 +240,23 @@ mod tests {
         assert_eq!(scratch.head()?, before);
         assert_eq!(scratch.git(&["diff", "--cached", "--name-only"])?, "other.txt
 ");
+        Ok(())
+    }
+
+    #[test]
+    fn a_cherry_pick_leaves_alone_what_an_earlier_one_set_aside() -> Result<()> {
+        let (scratch, picked) = with_topic("pick-stale-set-aside")?;
+        scratch.write("shared.txt", "main\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "Change it on main"])?;
+        scratch.write("other.txt", "draft\n")?;
+        scratch.git(&["add", "other.txt"])?;
+        let (repo, _) = scratch.open()?;
+        assert_eq!(repo.cherry_pick(picked)?.0, Picked::Stopped);
+        scratch.git(&["cherry-pick", "--abort"])?;
+        assert_eq!(repo.cherry_pick(picked)?.0, Picked::Stopped);
+        assert_eq!(repo.abort_underway()?, Carried::Along);
+        assert_eq!(scratch.git(&["stash", "list"])?.lines().count(), 1);
+        assert_eq!(read(&scratch, "other.txt")?, "a\n");
         Ok(())
     }
 

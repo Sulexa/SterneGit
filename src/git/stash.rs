@@ -3,13 +3,13 @@ use gix::ObjectId;
 use gpui_kit::SharedString;
 
 use super::{
-    Commit, Refusal, Repo,
+    Refusal, Repo,
     command::{Exit, run},
 };
 
 const STASH: &str = "refs/stash";
 const SET_ASIDE: &str = "Set aside by SterneGit until the merge, cherry-pick or revert is done";
-const SET_ASIDE_BY_EARLIER_VERSIONS: &str = "Set aside by SterneGit until the cherry-pick or revert is done";
+const SET_ASIDE_RECORD: &str = "sternegit-set-aside";
 const STASH_LEFT_UNAPPLIED: [&str; 3] = [
     "conflicts in index",
     "could not restore untracked files",
@@ -93,27 +93,46 @@ impl Repo {
         self.bring_back(BringBack::DroppingTheStash, &stash_name(0))
     }
 
-    pub(super) fn set_aside_until_done(&self) -> Result<bool> {
+    pub(super) fn set_aside_until_done(&self) -> Result<Option<ObjectId>> {
         let before = self.latest_stash();
         run(
             &self.location,
             &["stash", "push", "--include-untracked", "--quiet", "--message", SET_ASIDE],
             Exit::Success,
         )?;
-        Ok(self.latest_stash() != before)
+        Ok(self.latest_stash().filter(|after| Some(*after) != before))
     }
 
-    pub(super) fn bring_back_set_aside(&self) -> Result<Carried> {
-        let set_aside = self.latest_stash().is_some_and(|id| {
-            Commit::find(&self.local(), id).is_ok_and(|stash| {
-                [SET_ASIDE, SET_ASIDE_BY_EARLIER_VERSIONS].iter().any(|name| stash.subject.ends_with(name))
-            })
-        });
-        if set_aside {
-            self.reapply_stash()
-        } else {
-            Ok(Carried::Along)
+    pub(super) fn bring_back_set_aside(&self, set_aside: Option<ObjectId>) -> Result<Carried> {
+        match set_aside.and_then(|id| self.current_name_of_stash(id).ok()) {
+            Some(name) => self.bring_back(BringBack::DroppingTheStash, &name),
+            None => Ok(Carried::Along),
         }
+    }
+
+    pub(super) fn set_aside_for_the_operation(&self) -> Result<Option<ObjectId>> {
+        let set_aside = self.set_aside_until_done()?;
+        self.remember_set_aside(set_aside)?;
+        Ok(set_aside)
+    }
+
+    pub(super) fn remember_set_aside(&self, set_aside: Option<ObjectId>) -> Result<()> {
+        let record = self.local().git_dir().join(SET_ASIDE_RECORD);
+        match set_aside {
+            Some(id) => std::fs::write(record, id.to_string())?,
+            None if record.exists() => std::fs::remove_file(record)?,
+            None => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn bring_back_what_the_operation_set_aside(&self) -> Result<Carried> {
+        let record = self.local().git_dir().join(SET_ASIDE_RECORD);
+        let set_aside = std::fs::read_to_string(&record)
+            .ok()
+            .and_then(|hex| ObjectId::from_hex(hex.trim().as_bytes()).ok());
+        self.remember_set_aside(None)?;
+        self.bring_back_set_aside(set_aside)
     }
 
     fn bring_back(&self, how: BringBack, stash: &str) -> Result<Carried> {

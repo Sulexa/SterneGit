@@ -175,7 +175,7 @@ impl Repo {
     fn done_with(&self, underway: &Underway, before: Option<ObjectId>) -> Result<Carried> {
         forget_replay(&self.local());
         if underway.sets_aside() {
-            self.bring_back_set_aside()
+            self.bring_back_what_the_operation_set_aside()
         } else {
             Ok(self.carried_since(before))
         }

@@ -124,10 +124,7 @@ impl Repo {
             return Ok(None);
         };
         std::fs::remove_file(self.local().git_dir().join(FINISH_PLAN))?;
-        let carried = match plan.set_aside {
-            true => self.bring_back_set_aside()?,
-            false => Carried::Along,
-        };
+        let carried = self.bring_back_set_aside(plan.set_aside)?;
         Ok(Some((plan, carried)))
     }
 
@@ -151,7 +148,7 @@ impl Repo {
                         return Ok(Finished::Stopped {
                             into: into.clone(),
                             left: steps[ix + 1..].to_vec(),
-                            set_aside,
+                            set_aside: set_aside.is_some(),
                         });
                     }
                 }
@@ -189,10 +186,7 @@ impl Repo {
             }
         }
         std::fs::remove_file(self.local().git_dir().join(FINISH_PLAN))?;
-        let carried = match set_aside {
-            true => self.bring_back_set_aside()?,
-            false => Carried::Along,
-        };
+        let carried = self.bring_back_set_aside(set_aside)?;
         Ok(Finished::Done {
             carried,
             unpushed,
@@ -407,6 +401,33 @@ mod tests {
         assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "hotfix/1.0.1"]).is_err());
         assert_eq!(scratch.open()?.0.pending_finish(), None);
         assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
+        Ok(())
+    }
+
+    #[test]
+    fn continuing_a_stopped_squash_keeps_the_finishs_changes_set_aside_until_the_end() -> Result<()> {
+        let scratch = with_develop("flow-finish-squash-set-aside")?;
+        scratch.git(&["switch", "--quiet", "--create=feature/x", "develop"])?;
+        scratch.write("a.txt", "feature\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "feature"])?;
+        scratch.git(&["switch", "--quiet", "develop"])?;
+        scratch.write("a.txt", "other\n")?;
+        scratch.git(&["commit", "--quiet", "--all", "-m", "other"])?;
+        scratch.write("loose.txt", "mine\n")?;
+        let mut feature = finish("feature/x", "feature", &["develop"], None);
+        feature.merges[0].1 = MergeMode::Squash;
+        let finished = scratch.open()?.0.finish_flow_branch(&feature)?;
+        assert!(matches!(finished, Finished::Stopped { set_aside: true, .. }), "{finished:?}");
+        scratch.write("a.txt", "feature and other\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        let repo = scratch.open()?.0;
+        repo.continue_underway()?;
+        assert!(!scratch.dir.join("loose.txt").exists());
+        assert_eq!(scratch.git(&["stash", "list"])?.lines().count(), 1);
+        let (_, finished) = repo.finish_the_rest(true)?.expect("the rest ran");
+        assert!(matches!(finished, Finished::Done { .. }), "{finished:?}");
+        assert_eq!(std::fs::read_to_string(scratch.dir.join("loose.txt"))?, "mine\n");
+        assert_eq!(scratch.git(&["stash", "list"])?, "");
         Ok(())
     }
 
