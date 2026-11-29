@@ -101,7 +101,7 @@ impl Repo {
     fn try_pick(&self, args: &[&str]) -> Result<Picked> {
         let before = self.head_now();
         let ran = match self.run_until_stopped(args)? {
-            Ran::Stopped if !self.has_conflicts() => self.skip_empty_picks()?,
+            Ran::Stopped if self.stopped_on_an_empty_pick() => self.skip_empty_picks()?,
             ran => ran,
         };
         Ok(match ran {
@@ -169,6 +169,18 @@ mod tests {
         assert_eq!(repo.cherry_pick(picked)?, (Picked::Committed, Carried::Along));
         assert_eq!(scratch.git(&["diff", "--cached", "--name-only"])?, "other.txt\n");
         assert_eq!(scratch.git(&["stash", "list"])?, "");
+        Ok(())
+    }
+
+    #[test]
+    fn a_cherry_pick_that_cannot_be_committed_is_not_taken_for_an_empty_one() -> Result<()> {
+        let (scratch, picked) = with_topic("pick-unsigned")?;
+        scratch.git(&["config", "commit.gpgSign", "true"])?;
+        scratch.git(&["config", "gpg.program", "sternegit-missing-gpg"])?;
+        let (repo, _) = scratch.open()?;
+        assert_ne!(repo.cherry_pick(picked).ok().map(|(picked, _)| picked), Some(Picked::AlreadyThere));
+        assert!(matches!(repo.underway(), Some(Underway::CherryPick(_))));
+        assert_eq!(scratch.git(&["show", ":shared.txt"])?, "topic\n");
         Ok(())
     }
 

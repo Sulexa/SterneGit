@@ -131,7 +131,7 @@ impl Repo {
             Err(_) if self.underway().is_some() && self.has_conflicts() => {
                 Ok(Continued::StoppedAgain)
             }
-            Err(_) if underway.picks() && self.underway().is_some() => match self.skip_empty_picks()? {
+            Err(_) if underway.picks() && self.stopped_on_an_empty_pick() => match self.skip_empty_picks()? {
                 Ran::Through => self.done_with(&underway, before).map(Continued::Emptied),
                 Ran::Stopped => Ok(Continued::StoppedAgain),
             },
@@ -141,6 +141,10 @@ impl Repo {
             }
             Err(error) => Err(error),
         }
+    }
+
+    pub(super) fn stopped_on_an_empty_pick(&self) -> bool {
+        self.underway().is_some_and(|underway| underway.picks()) && !self.has_conflicts() && self.nothing_staged()
     }
 
     fn nothing_staged(&self) -> bool {
@@ -162,7 +166,7 @@ impl Repo {
                 return Ok(Ran::Through);
             };
             match self.run_until_stopped(&underway.skip_args())? {
-                Ran::Stopped if !self.has_conflicts() => {}
+                Ran::Stopped if self.stopped_on_an_empty_pick() => {}
                 ran => return Ok(ran),
             }
         }
@@ -489,6 +493,22 @@ mod tests {
         assert_eq!(repo.underway(), None);
         assert_eq!(scratch.head()?, before);
         assert_eq!(std::fs::read_to_string(scratch.dir.join("other.txt"))?, "draft\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_resolved_pick_that_cannot_be_committed_keeps_its_resolution() -> Result<()> {
+        let scratch = diverged("underway-pick-unsigned")?;
+        let (repo, _) = scratch.open()?;
+        let id = gix::ObjectId::from_hex(scratch.git(&["rev-parse", "main"])?.trim().as_bytes())?;
+        repo.cherry_pick(id)?;
+        scratch.write("shared.txt", "both\n")?;
+        scratch.git(&["add", "shared.txt"])?;
+        scratch.git(&["config", "commit.gpgSign", "true"])?;
+        scratch.git(&["config", "gpg.program", "sternegit-missing-gpg"])?;
+        assert!(repo.continue_underway().is_err());
+        assert!(matches!(repo.underway(), Some(Underway::CherryPick(_))));
+        assert_eq!(scratch.git(&["show", ":shared.txt"])?, "both\n");
         Ok(())
     }
 
