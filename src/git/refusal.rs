@@ -28,6 +28,7 @@ pub(crate) enum Refusal {
     StashNotApplied,
     StashGone,
     TagTakenThere { tag: String, remote: String },
+    RepositoryOfItsOwn { path: String },
 }
 
 impl fmt::Display for Refusal {
@@ -82,6 +83,9 @@ impl fmt::Display for Refusal {
                 f,
                 "{remote} already has a different {tag}. Delete {tag} from {remote} first, then push it again."
             ),
+            Refusal::RepositoryOfItsOwn { path } => {
+                write!(f, "{path} is a repository of its own: SterneGit won't delete it.")
+            }
         }
     }
 }

@@ -815,7 +815,7 @@ const Screens = (() => {
     {
       id: 'discard-files',
       title: 'Discard several files',
-      about: 'Discard 3 files… asks once for all of them. The question counts the files and says how many untracked ones are deleted; Discard puts each tracked file back as it is staged, or as it was committed, and deletes the untracked ones. Cancel or Esc keeps them all.',
+      about: 'Discard 3 files… asks once for all of them. The question counts the files and says how many untracked ones are deleted; Discard puts each tracked file back as it is staged, or as it was committed, and only then deletes the untracked ones, so a file Git can\'t put back leaves every untracked file where it was. A folder that is a repository of its own, such as sub/, is never deleted: the whole discard is refused before anything changes, with sub/ is a repository of its own: SterneGit won\'t delete it. Cancel or Esc keeps them all.',
       source: 'src/repo/changes_list.rs',
       render: () =>
         C.SterneGit({

@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use super::{
-    ChangeKind, FileChange, Repo, Version,
+    ChangeKind, FileChange, Refusal, Repo, Version,
     command::{Exit, run, run_with_input},
 };
 
@@ -50,14 +50,33 @@ impl Repo {
             .iter()
             .flat_map(FileChange::together)
             .partition(|change| change.kind == ChangeKind::Untracked);
+        self.refuse_repositories_of_their_own(&untracked)?;
+        if !tracked.is_empty() {
+            let names = nul_separated(tracked.into_iter().map(FileChange::name_as_git_wrote_it));
+            self.update_index(&["checkout", "--quiet"], Some(names), None)?;
+        }
+        self.delete_untracked(&untracked)
+    }
+
+    fn refuse_repositories_of_their_own(&self, untracked: &[&FileChange]) -> Result<()> {
+        match untracked.iter().find(|change| self.location.join(change.exact_path()).join(".git").exists()) {
+            Some(change) => Err(Refusal::RepositoryOfItsOwn {
+                path: change.path.to_string(),
+            }
+            .into()),
+            None => Ok(()),
+        }
+    }
+
+    fn delete_untracked(&self, untracked: &[&FileChange]) -> Result<()> {
         for change in untracked {
-            std::fs::remove_file(self.location.join(change.exact_path()))?;
+            let on_disk = self.location.join(change.exact_path());
+            match on_disk.symlink_metadata()?.is_dir() {
+                true => std::fs::remove_dir_all(on_disk)?,
+                false => std::fs::remove_file(on_disk)?,
+            }
         }
-        if tracked.is_empty() {
-            return Ok(());
-        }
-        let names = nul_separated(tracked.into_iter().map(FileChange::name_as_git_wrote_it));
-        self.update_index(&["checkout", "--quiet"], Some(names), None)
+        Ok(())
     }
 
     pub(crate) fn discard_to_last_commit(&self, changes: &[FileChange]) -> Result<()> {
@@ -65,18 +84,16 @@ impl Repo {
             .iter()
             .flat_map(FileChange::together)
             .partition(|change| change.kind == ChangeKind::Untracked);
-        for change in untracked {
-            std::fs::remove_file(self.location.join(change.exact_path()))?;
+        self.refuse_repositories_of_their_own(&untracked)?;
+        if !tracked.is_empty() {
+            let names = nul_separated(tracked.into_iter().flat_map(FileChange::names_as_git_wrote_them));
+            if self.local().head_id().is_ok() {
+                self.update_index(&["restore", "--source=HEAD", "--staged", "--worktree"], Some(names), None)?;
+            } else {
+                self.update_index(&["rm", "--force", "--quiet"], Some(names), None)?;
+            }
         }
-        if tracked.is_empty() {
-            return Ok(());
-        }
-        let names = nul_separated(tracked.into_iter().flat_map(FileChange::names_as_git_wrote_them));
-        if self.local().head_id().is_ok() {
-            self.update_index(&["restore", "--source=HEAD", "--staged", "--worktree"], Some(names), None)
-        } else {
-            self.update_index(&["rm", "--force", "--quiet"], Some(names), None)
-        }
+        self.delete_untracked(&untracked)
     }
 
     pub(crate) fn resolve(&self, change: &FileChange, text: &[u8]) -> Result<()> {
@@ -314,6 +331,49 @@ mod tests {
         assert_eq!(read(&scratch, "a.txt")?, "one\n");
         assert_eq!(read(&scratch, "b.txt")?, "one\n");
         assert!(!scratch.dir.join("loose.txt").exists());
+        Ok(())
+    }
+
+    fn changed_and_loose(label: &str) -> Result<(ScratchRepo, Vec<crate::git::FileChange>)> {
+        let scratch = ScratchRepo::new(label)?;
+        scratch.write("a.txt", "one\n")?;
+        scratch.git(&["add", "a.txt"])?;
+        scratch.commit("first")?;
+        scratch.write("a.txt", "two\n")?;
+        scratch.write("loose.txt", "new\n")?;
+        let unstaged = scratch.open()?.0.status()?.unstaged;
+        Ok((scratch, unstaged))
+    }
+
+    #[test]
+    fn untracked_files_stay_when_the_tracked_ones_cannot_be_put_back() -> Result<()> {
+        let (scratch, unstaged) = changed_and_loose("discard-failed-restore")?;
+        let (repo, _) = scratch.open()?;
+        let lock = scratch.dir.join(".git").join("index.lock");
+        std::fs::write(&lock, "")?;
+        assert!(repo.discard(&unstaged).is_err());
+        assert!(repo.discard_to_last_commit(&unstaged).is_err());
+        std::fs::remove_file(&lock)?;
+        assert_eq!(read(&scratch, "loose.txt")?, "new\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_repository_of_its_own_is_never_deleted_and_nothing_else_is_discarded() -> Result<()> {
+        let (scratch, _) = changed_and_loose("discard-nested")?;
+        let nested = ScratchRepo::new("discard-nested-inside")?;
+        nested.commit("inside")?;
+        let inside = scratch.dir.join("sub");
+        std::fs::rename(&nested.dir, &inside)?;
+        let (repo, _) = scratch.open()?;
+        let unstaged = repo.status()?.unstaged;
+        assert!(unstaged.iter().any(|change| change.path.starts_with("sub")), "{unstaged:?}");
+        assert!(repo.discard(&unstaged).is_err());
+        assert!(repo.discard_to_last_commit(&unstaged).is_err());
+        assert_eq!(read(&scratch, "a.txt")?, "two\n");
+        assert_eq!(read(&scratch, "loose.txt")?, "new\n");
+        assert!(inside.join(".git").exists());
+        std::fs::rename(&inside, &nested.dir)?;
         Ok(())
     }
 
