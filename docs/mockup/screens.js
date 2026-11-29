@@ -1416,7 +1416,7 @@ const Screens = (() => {
     {
       id: 'flow-finish-feature',
       title: 'Finish a feature',
-      about: "Finish lists its steps. A feature has one: merge into develop, with the kind's merge mode, which can be changed for this finish only. Delete feature/blame here and on origin, and Push develop, are ticked as they were last left for features. Uncommitted changes are set aside and brought back afterwards, as Merge does. When it is done, develop is checked out. No hosting account covers this remote, so there is no pull request choice.",
+      about: "Finish lists its steps. A feature has one: merge into develop, with the kind's merge mode, which can be changed for this finish only. Delete feature/blame here and on origin, and Push develop, are ticked as they were last left for features. Uncommitted changes are set aside and brought back afterwards, as Merge does. When it is done, develop is checked out. Delete keeps the branch, and the notification says Kept feature/blame: it has commits that are in neither develop nor on a remote., when commits on it were neither merged by the finish nor pushed, such as commits made after its pull request was opened. No hosting account covers this remote, so there is no pull request choice.",
       source: 'src/repo/flow_finish_dialog.rs',
       render: () => flowScreen({ overlays: C.FlowFinishDialog({ branch: 'feature/blame', kind: 'Feature', targets: flowed.kinds[0].into }) }),
     },

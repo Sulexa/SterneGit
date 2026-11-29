@@ -1,4 +1,5 @@
 use anyhow::Result;
+use gix::ObjectId;
 
 use super::{
     Carried, Continued, Merged, Pushed, Repo,
@@ -11,6 +12,7 @@ const FLOW_KEYS: &str = "^(gitflow|sternegit-flow)\\.";
 const FINISH_PLAN: &str = "sternegit-flow-finish.json";
 const PENDING: &str = "sternegit-flow-pending";
 const PENDING_KEYS: &str = "^sternegit-flow-pending\\.";
+const LOCAL_BRANCHES: &str = "refs/heads/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SetUp {
@@ -26,7 +28,7 @@ pub(crate) struct PendingPull {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Finished {
-    Done { carried: Carried, unpushed: Vec<String>, kept_there: bool },
+    Done { carried: Carried, unpushed: Vec<String>, kept_here: bool, kept_there: bool },
     Stopped { into: String, left: Vec<Step>, set_aside: bool },
 }
 
@@ -38,6 +40,7 @@ impl Repo {
             finish: finish.clone(),
             next: 0,
             set_aside,
+            merged: None,
         })
     }
 
@@ -160,10 +163,14 @@ impl Repo {
         let finish = plan.finish.clone();
         let set_aside = plan.set_aside;
         let mut unpushed = Vec::new();
+        let mut kept_here = false;
         let mut kept_there = false;
         let steps = finish.steps();
         for (ix, step) in steps.iter().enumerate().skip(plan.next) {
             plan.next = ix;
+            if let Step::Merge { .. } = step {
+                plan.merged = Some(self.branch_tip(&finish.branch)?);
+            }
             self.save_finish(&plan)?;
             match step {
                 Step::Merge { into, mode } => {
@@ -200,6 +207,7 @@ impl Repo {
                         unpushed.push(tag.clone());
                     }
                 }
+                Step::Delete { .. } if self.holds_commits_merged_nowhere(&finish, plan.merged)? => kept_here = true,
                 Step::Delete { remote } => {
                     let shared = self.has_upstream(&finish.branch)?;
                     self.delete_branch(&finish.branch)?;
@@ -214,8 +222,30 @@ impl Repo {
         Ok(Finished::Done {
             carried,
             unpushed,
+            kept_here,
             kept_there,
         })
+    }
+
+    fn branch_tip(&self, branch: &str) -> Result<ObjectId> {
+        let tip = run_text(
+            &self.location,
+            &["rev-parse", "--verify", "--quiet", &format!("{LOCAL_BRANCHES}{branch}")],
+            Exit::Success,
+        )?;
+        Ok(ObjectId::from_hex(tip.trim().as_bytes())?)
+    }
+
+    fn holds_commits_merged_nowhere(&self, finish: &Finish, merged: Option<ObjectId>) -> Result<bool> {
+        let tip = format!("{LOCAL_BRANCHES}{}", finish.branch);
+        let targets: Vec<String> = finish.merges.iter().map(|(into, _)| format!("{LOCAL_BRANCHES}{into}")).collect();
+        let merged = merged.map(|id| id.to_string());
+        let mut args = vec!["rev-list", "--count", tip.as_str(), "--not", "--remotes"];
+        args.extend(targets.iter().map(String::as_str));
+        args.extend(merged.as_deref());
+        args.push("--");
+        let count = run_text(&self.location, &args, Exit::Success)?;
+        Ok(count.trim() != "0")
     }
 
     fn remember_finish_choices(&self, finish: &Finish) -> Result<()> {
@@ -567,6 +597,43 @@ mod tests {
         assert_eq!(scratch.git(&["rev-parse", "v1.0^{commit}"])?.trim(), server_main);
         scratch.git(&["merge-base", "--is-ancestor", &tip, "develop"])?;
         assert!(scratch.open()?.0.pending_pulls().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_feature_merged_by_its_pull_request_keeps_the_commits_it_never_pushed() -> Result<()> {
+        let (_origin, scratch, other) = behind_origin("flow-finish-pull-unpushed")?;
+        scratch.git(&["switch", "--quiet", "--create=feature/x", "origin/develop"])?;
+        scratch.commit("x")?;
+        scratch.git(&["push", "--quiet", "--set-upstream", "origin", "feature/x"])?;
+        let mut feature = finish("feature/x", "feature", &["develop"], None);
+        feature.remote = Some("origin".to_owned());
+        feature.push = false;
+        scratch.open()?.0.wait_for_pull(7, &feature)?;
+        scratch.commit("after the pull request")?;
+        let unpushed = scratch.head()?;
+        other.git(&["fetch", "--quiet", "origin"])?;
+        other.git(&["merge", "--quiet", "--no-ff", "--no-edit", "origin/feature/x"])?;
+        other.git(&["push", "--quiet", "origin", "develop"])?;
+        scratch.git(&["fetch", "--quiet", "origin"])?;
+        let (_, finished) = scratch.open()?.0.finish_merged_pull("feature/x")?.expect("a pending pull");
+        assert!(matches!(finished, Finished::Done { kept_here: true, .. }), "{finished:?}");
+        assert_eq!(scratch.git(&["rev-parse", "feature/x"])?.trim(), unpushed);
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "origin/feature/x"]).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_squashed_feature_is_deleted_once_its_squash_is_committed() -> Result<()> {
+        let scratch = with_develop("flow-finish-squash-delete")?;
+        scratch.git(&["switch", "--quiet", "--create=feature/x", "develop"])?;
+        scratch.commit("x")?;
+        scratch.commit("y")?;
+        let mut feature = finish("feature/x", "feature", &["develop"], None);
+        feature.merges[0].1 = MergeMode::Squash;
+        let finished = scratch.open()?.0.finish_flow_branch(&feature)?;
+        assert!(matches!(finished, Finished::Done { kept_here: false, .. }), "{finished:?}");
+        assert!(scratch.git(&["rev-parse", "--verify", "--quiet", "feature/x"]).is_err());
         Ok(())
     }
 

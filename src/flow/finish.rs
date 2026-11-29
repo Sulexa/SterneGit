@@ -21,6 +21,7 @@ pub(crate) struct FinishPlan {
     pub(crate) finish: Finish,
     pub(crate) next: usize,
     pub(crate) set_aside: Option<ObjectId>,
+    pub(crate) merged: Option<ObjectId>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +38,8 @@ struct SavedPlan {
     next: usize,
     #[serde(default)]
     set_aside_stash: Option<String>,
+    #[serde(default)]
+    merged: Option<String>,
 }
 
 impl FinishPlan {
@@ -53,6 +56,7 @@ impl FinishPlan {
             merged_on_server: finish.merged_on_server,
             next: self.next,
             set_aside_stash: self.set_aside.map(|id| id.to_string()),
+            merged: self.merged.map(|id| id.to_string()),
         };
         serde_json::to_string_pretty(&saved).unwrap_or_default()
     }
@@ -62,6 +66,7 @@ impl FinishPlan {
             finish,
             next: 0,
             set_aside: None,
+            merged: None,
         }
     }
 
@@ -85,6 +90,7 @@ impl FinishPlan {
             },
             next: saved.next,
             set_aside: saved.set_aside_stash.and_then(|hex| ObjectId::from_hex(hex.as_bytes()).ok()),
+            merged: saved.merged.and_then(|hex| ObjectId::from_hex(hex.as_bytes()).ok()),
         })
     }
 
@@ -216,6 +222,7 @@ mod tests {
             finish: release(),
             next: 3,
             set_aside: Some(ObjectId::null(gix::hash::Kind::Sha1)),
+            merged: Some(ObjectId::null(gix::hash::Kind::Sha1)),
         };
         assert_eq!(FinishPlan::read(&plan.saved()), Some(plan.clone()));
         assert_eq!(plan.left().len(), 2);

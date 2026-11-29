@@ -554,12 +554,19 @@ pub(crate) fn flow_finished(finish: &crate::flow::Finish, finished: crate::git::
                 message: message.into(),
             }
         }
-        Finished::Done { carried, unpushed, kept_there } => {
+        Finished::Done { carried, unpushed, kept_here, kept_there } => {
             let done: Vec<String> = finish.steps().iter().map(|step| flow_step(step, branch)).collect();
             let summary = format!("Finished {branch}: {}", done.join(", "));
             let mut problems = Vec::new();
             if !unpushed.is_empty() {
                 problems.push(format!("Couldn't push {}: push them when you can.", unpushed.join(", ")));
+            }
+            if kept_here {
+                let targets: Vec<&str> = finish.merges.iter().map(|(into, _)| into.as_str()).collect();
+                problems.push(format!(
+                    "Kept {branch}: it has commits that are in neither {} nor on a remote.",
+                    targets.join(" or ")
+                ));
             }
             if kept_there {
                 problems.push(format!("Couldn't delete {branch} on its remote."));
