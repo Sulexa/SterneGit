@@ -144,7 +144,7 @@ pub(crate) fn check(cx: &mut App) {
         let found = cx
             .background_spawn(async move {
                 let (_keep, cancel) = cancel_pair();
-                update::newer_release(&Curl::always_checking_certificates(), &installation, &folder, cancel).await
+                update::newer_release(&Curl::always_checking_certificates(), &installation, &update::RELEASE_KEY, &folder, cancel).await
             })
             .await;
         cx.update(|cx| checked(found, before, cx));

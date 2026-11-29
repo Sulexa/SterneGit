@@ -24,6 +24,7 @@ url = "2.5.8"
 sternegit-protocol = { path = "connectors/protocol" }
 sternegit-reader-protocol = { path = "readers/protocol" }
 wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std", "async", "reexport-wasmparser"] }
+ed25519-dalek = { version = "3.0.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

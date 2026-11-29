@@ -198,8 +198,14 @@ The Release workflow runs for every push to `master`. It runs the tests, builds 
 setup and the portable zip, tags the commit `v` + the version and publishes them with
 `latest.json`, the feed installed copies update from. A version with a label, like
 `0.4.0-rc.1`, becomes a pre-release that installed copies never update to.
-`scripts/package-release.ps1 -Tag v0.4.0` does the same packaging locally when Inno
-Setup 6 is installed.
+`scripts/package-release.ps1 -Tag v0.4.0 -Unsigned` does the same packaging locally
+when Inno Setup 6 is installed.
+
+The workflow signs `latest.json` into `latest.json.sig` with the Ed25519 key in the
+repository secret `STERNEGIT_UPDATE_KEY`, and stops when the secret is missing.
+Installed copies hold the matching public key (`src/update/signature.rs`) and ignore a
+feed whose signature doesn't verify, so a release published without that key updates
+nobody.
 
 ## License
 

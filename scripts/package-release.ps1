@@ -5,7 +5,8 @@ param(
     [string] $Feed = "https://github.com/$Repository/releases/latest/download/latest.json",
     [string] $DownloadBase = "https://github.com/$Repository/releases/download/$Tag",
     [string] $NotesPage = "https://github.com/$Repository/releases/tag/$Tag",
-    [string] $Iscc = ''
+    [string] $Iscc = '',
+    [switch] $Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -134,7 +135,19 @@ $latest = [ordered]@{
     setup    = Get-Download $setup
     portable = Get-Download $portable
 }
-[IO.File]::WriteAllText((Join-Path $out 'latest.json'), (($latest | ConvertTo-Json) + "`n"))
+$feed = Join-Path $out 'latest.json'
+[IO.File]::WriteAllText($feed, (($latest | ConvertTo-Json) + "`n"))
+if ($Unsigned) {
+    Write-Warning 'latest.json is not signed: no released SterneGit will update from this package.'
+}
+else {
+    if (-not $env:STERNEGIT_UPDATE_KEY) {
+        throw 'Set STERNEGIT_UPDATE_KEY to the secret update key, or pass -Unsigned for a package that is never released.'
+    }
+    Invoke-Native 'signing latest.json' {
+        cargo run --release --locked --quiet --example sign_feed -- $feed
+    }
+}
 Write-Notes (Join-Path $out 'notes.md') $preRelease
 
 Write-Output "Packaged SterneGit $version into $out$(if ($preRelease) { ' as a pre-release' })."

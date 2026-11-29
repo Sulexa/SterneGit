@@ -7,7 +7,10 @@ use std::{
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
-use super::{Download, Release, UpdateError};
+use super::{
+    Download, Release, UpdateError,
+    signature::{KEY_BYTES, SIGNATURE_SUFFIX, signed_by},
+};
 use crate::net::{
     curl::{Curl, Fetch},
     services::Cancel,
@@ -16,15 +19,33 @@ use crate::net::{
 const USER_AGENT: (&str, &str) = ("User-Agent", concat!("SterneGit/", env!("CARGO_PKG_VERSION")));
 const LARGEST_FEED_BYTES: u64 = 64 * 1024;
 const FEED_FILE: &str = "latest.json";
+const SIGNATURE_FILE: &str = "latest.json.sig";
 const HASHED_AT_ONCE: usize = 64 * 1024;
 
-pub(crate) async fn read_feed(curl: &Curl, feed: &Url, folder: &Path, cancel: Cancel) -> Result<Release, UpdateError> {
+pub(crate) async fn read_feed(
+    curl: &Curl,
+    feed: &Url,
+    key: &[u8; KEY_BYTES],
+    folder: &Path,
+    cancel: Cancel,
+) -> Result<Release, UpdateError> {
     std::fs::create_dir_all(folder)?;
-    let into = unfinished(&folder.join(FEED_FILE));
-    let fetched = curl.fetch(fetch(feed.clone(), into.clone(), LARGEST_FEED_BYTES), cancel).await;
+    let mut signature_address = feed.clone();
+    signature_address.set_path(&format!("{}{SIGNATURE_SUFFIX}", feed.path()));
+    let listed = fetched_small(curl, feed, &folder.join(FEED_FILE), cancel.clone()).await?;
+    let signature = fetched_small(curl, &signature_address, &folder.join(SIGNATURE_FILE), cancel).await?;
+    if !signed_by(key, &listed, &signature) {
+        return Err(UpdateError::Unsigned);
+    }
+    Release::read(&listed).ok_or(UpdateError::UnreadableFeed)
+}
+
+async fn fetched_small(curl: &Curl, from: &Url, beside: &Path, cancel: Cancel) -> Result<Vec<u8>, UpdateError> {
+    let into = unfinished(beside);
+    let fetched = curl.fetch(fetch(from.clone(), into.clone(), LARGEST_FEED_BYTES), cancel).await;
     let read = fetched.map_err(UpdateError::Network).and_then(|()| Ok(std::fs::read(&into)?));
     let _ = std::fs::remove_file(&into);
-    Release::read(&read?).ok_or(UpdateError::UnreadableFeed)
+    read
 }
 
 pub(crate) async fn download(curl: &Curl, download: &Download, into: &Path, cancel: Cancel) -> Result<(), UpdateError> {
@@ -107,7 +128,10 @@ mod tests {
     use crate::{
         net::{curl::Curl, services::cancel_pair},
         test_server::{Reply, TestServer},
-        update::{Download, UpdateError},
+        update::{
+            Download, UpdateError,
+            signature::fixtures::{signature_of, test_key},
+        },
     };
 
     fn sha256(content: &[u8]) -> String {
@@ -132,22 +156,22 @@ mod tests {
 
     #[test]
     fn the_feed_is_followed_through_redirects_and_read_as_a_release() {
-        let server = TestServer::start(|seen| match seen.target.as_str() {
+        let listed = json!({
+            "version": "0.2.0",
+            "notes": "https://github.com/Sulexa/SterneGit/releases/tag/v0.2.0",
+            "setup": { "url": "https://example.com/Setup.exe", "sha256": "a".repeat(64), "size": 1 },
+            "portable": { "url": "https://example.com/p.zip", "sha256": "b".repeat(64), "size": 2 }
+        })
+        .to_string();
+        let server = TestServer::start(move |seen| match seen.target.as_str() {
             "/latest/download/latest.json" => Reply::status(302).header("Location", "/download/v0.2.0/latest.json"),
-            _ => Reply::status(200).body(
-                json!({
-                    "version": "0.2.0",
-                    "notes": "https://github.com/Sulexa/SterneGit/releases/tag/v0.2.0",
-                    "setup": { "url": "https://example.com/Setup.exe", "sha256": "a".repeat(64), "size": 1 },
-                    "portable": { "url": "https://example.com/p.zip", "sha256": "b".repeat(64), "size": 2 }
-                })
-                .to_string(),
-            ),
+            "/latest/download/latest.json.sig" => Reply::status(200).body(signature_of(listed.as_bytes())),
+            _ => Reply::status(200).body(listed.clone()),
         });
         let folder = scratch("feed");
         let (_keep, cancel) = cancel_pair();
         let feed = Url::parse(&server.url("/latest/download/latest.json")).unwrap();
-        let release = smol::block_on(read_feed(&Curl::ignoring_git_config(), &feed, &folder, cancel)).unwrap();
+        let release = smol::block_on(read_feed(&Curl::ignoring_git_config(), &feed, &test_key(), &folder, cancel)).unwrap();
         let left = std::fs::read_dir(&folder).unwrap().count();
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(release.version.to_string(), "0.2.0");
@@ -159,19 +183,27 @@ mod tests {
     fn a_missing_feed_is_a_network_failure_and_a_page_is_unreadable() {
         let server = TestServer::start(|seen| match seen.target.as_str() {
             "/page" => Reply::status(200).body("<html></html>"),
+            "/page.sig" => Reply::status(200).body(signature_of(b"<html></html>")),
+            "/forged" => Reply::status(200).body(r#"{"version":"9.0.0"}"#),
+            "/forged.sig" => Reply::status(200).body(signature_of(br#"{"version":"8.0.0"}"#)),
+            "/bare" => Reply::status(200).body(r#"{"version":"9.0.0"}"#),
             _ => Reply::status(404),
         });
         let folder = scratch("no-feed");
         let read = |path: &str| {
             let (_keep, cancel) = cancel_pair();
             let feed = Url::parse(&server.url(path)).unwrap();
-            smol::block_on(read_feed(&Curl::ignoring_git_config(), &feed, &folder, cancel))
+            smol::block_on(read_feed(&Curl::ignoring_git_config(), &feed, &test_key(), &folder, cancel))
         };
         let missing = read("/missing");
         let page = read("/page");
+        let forged = read("/forged");
+        let bare = read("/bare");
         let _ = std::fs::remove_dir_all(&folder);
         assert!(matches!(missing, Err(UpdateError::Network(_))));
         assert_eq!(page, Err(UpdateError::UnreadableFeed));
+        assert_eq!(forged, Err(UpdateError::Unsigned));
+        assert!(matches!(bare, Err(UpdateError::Network(_))));
     }
 
     #[test]

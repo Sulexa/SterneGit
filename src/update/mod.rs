@@ -5,6 +5,7 @@ mod launch;
 mod preference;
 mod release;
 mod running;
+mod signature;
 mod swap;
 mod version;
 
@@ -18,6 +19,7 @@ pub(crate) use launch::Then;
 pub(crate) use preference::{update_automatically, updates_automatically};
 pub(crate) use release::{Download, Release};
 pub(crate) use running::another_copy_runs;
+pub(crate) use signature::RELEASE_KEY;
 pub(crate) use version::Version;
 
 use crate::{
@@ -34,6 +36,7 @@ pub(crate) enum UpdateError {
     BuiltHere,
     Network(NetError),
     UnreadableFeed,
+    Unsigned,
     Corrupt,
     ReadOnlyFolder,
     Disk(String),
@@ -51,6 +54,7 @@ impl fmt::Display for UpdateError {
             Self::BuiltHere => f.write_str("Only copies from a SterneGit release update themselves"),
             Self::Network(error) => error.fmt(f),
             Self::UnreadableFeed => f.write_str("The list of releases couldn't be read"),
+            Self::Unsigned => f.write_str("The list of releases isn't signed by SterneGit, so it was ignored"),
             Self::Corrupt => f.write_str("The download didn't match the release, so it was thrown away"),
             Self::ReadOnlyFolder => f.write_str("SterneGit's folder can't be written to, so it can't update itself"),
             Self::Disk(message) => f.write_str(message),
@@ -71,11 +75,12 @@ pub(crate) fn updates_folder() -> Option<PathBuf> {
 pub(crate) async fn newer_release(
     curl: &Curl,
     installation: &Installation,
+    key: &[u8; signature::KEY_BYTES],
     folder: &Path,
     cancel: Cancel,
 ) -> Result<Option<Release>, UpdateError> {
     let feed = installation.feed().ok_or(UpdateError::BuiltHere)?;
-    let release = fetching::read_feed(curl, feed, folder, cancel).await?;
+    let release = fetching::read_feed(curl, feed, key, folder, cancel).await?;
     Ok(release.version.replaces(&Version::running()).then_some(release))
 }
 
@@ -180,6 +185,7 @@ mod tests {
 
     use super::{
         Download, Installation, Release, Staged, Then, UNPACKED, Version, apply, archive::tests::zip, newer_release,
+        signature::fixtures::{signature_of, test_key},
         stage, tidy,
     };
     use crate::{
@@ -212,6 +218,7 @@ mod tests {
         let (served_setup, served_portable) = (setup.to_vec(), portable.to_vec());
         let server = TestServer::start(move |seen| match seen.target.as_str() {
             "/latest.json" => Reply::status(200).body(served_feed.lock().unwrap().clone()),
+            "/latest.json.sig" => Reply::status(200).body(signature_of(served_feed.lock().unwrap().as_bytes())),
             target if target.ends_with(".exe") => Reply::status(200).body(served_setup.clone()),
             target if target.ends_with(".zip") => Reply::status(200).body(served_portable.clone()),
             _ => Reply::status(404),
@@ -256,7 +263,7 @@ mod tests {
         let updates = root.join("updates");
         let curl = Curl::ignoring_git_config();
         let (_keep, cancel) = cancel_pair();
-        let found = smol::block_on(newer_release(&curl, &installation, &updates, cancel)).unwrap().unwrap();
+        let found = smol::block_on(newer_release(&curl, &installation, &test_key(), &updates, cancel)).unwrap().unwrap();
         let (_keep, cancel) = cancel_pair();
         let staged = smol::block_on(stage(&curl, &found, &installation, &updates, cancel)).unwrap();
         let unpacked = updates.join("9.0.0").join(UNPACKED);
@@ -279,7 +286,7 @@ mod tests {
         let updates = root.join("updates");
         let curl = Curl::ignoring_git_config();
         let (_keep, cancel) = cancel_pair();
-        let found = smol::block_on(newer_release(&curl, &installation, &updates, cancel)).unwrap().unwrap();
+        let found = smol::block_on(newer_release(&curl, &installation, &test_key(), &updates, cancel)).unwrap().unwrap();
         let (_keep, cancel) = cancel_pair();
         let staged = smol::block_on(stage(&curl, &found, &installation, &updates, cancel)).unwrap();
         let setup = updates.join("9.0.0").join("SterneGit-Setup-9.0.0.exe");
@@ -295,7 +302,7 @@ mod tests {
         let (server, _) = publish(&Version::running().to_string(), b"MZ", b"zip");
         let installation = Installation::Setup { exe: root.join("sternegit.exe"), feed: feed_of(&server) };
         let (_keep, cancel) = cancel_pair();
-        let found = smol::block_on(newer_release(&Curl::ignoring_git_config(), &installation, &root, cancel)).unwrap();
+        let found = smol::block_on(newer_release(&Curl::ignoring_git_config(), &installation, &test_key(), &root, cancel)).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(found, None);
     }
