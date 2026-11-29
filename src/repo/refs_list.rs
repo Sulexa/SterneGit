@@ -189,6 +189,7 @@ impl RenderOnce for RefsList {
             marks,
         } = self;
         let pull_rows = pulls.as_ref().map_or(0, PullsSection::len);
+        let ref_rows = rows.len();
         let shown = Shown { picked, ref_pick };
         let handlers = RowHandlers {
             on_pick,
@@ -206,13 +207,13 @@ impl RenderOnce for RefsList {
             .min_h_0()
             .bg(cx.theme().sidebar)
             .child(
-                uniform_list("ref-list", pull_rows + rows.len(), move |range, _, cx| {
+                uniform_list("ref-list", ref_rows + pull_rows, move |range, _, cx| {
                     range
-                        .map(|ix| match ix.checked_sub(pull_rows) {
-                            None => pulls
+                        .map(|ix| match ix.checked_sub(ref_rows) {
+                            None => ref_tree_row(&rows[ix], &history, &shown, &marks, &handlers, cx),
+                            Some(ix) => pulls
                                 .as_ref()
                                 .map_or_else(|| div().into_any_element(), |pulls| pulls.row(ix, cx)),
-                            Some(ix) => ref_tree_row(&rows[ix], &history, &shown, &marks, &handlers, cx),
                         })
                         .collect::<Vec<_>>()
                 })

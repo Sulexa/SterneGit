@@ -2218,7 +2218,7 @@ const C = {
     };
     sections.splice(1, 0, worktreeSection());
     const pullSection = pulls ? C.PullsSection({ ...pulls, open: !closed.has('pulls') }) : '';
-    return `<div data-c="RefsList" class="refs">${pullSection}${sections.join('')}</div>`;
+    return `<div data-c="RefsList" class="refs">${sections.join('')}${pullSection}</div>`;
   },
 
   CommitRow({ commit, selected = false, width, pulls = {}, elsewhere = {}, find }) {
