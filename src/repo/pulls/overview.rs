@@ -529,7 +529,7 @@ impl PullView {
         let head = readable_head(summary, &self.hosting.repo);
         let open = summary.state == PullState::Open;
         let checked_out = self.checked_out(cx);
-        let web = summary.web_url.clone();
+        let web = web_page(&summary.web_url);
         let check_out = (open && self.details.value.is_some()).then(|| {
             if checked_out {
                 mark_chip(CHECKED_OUT, IconName::Check, muted)
@@ -575,14 +575,14 @@ impl PullView {
                             .child(div().text_color(muted).child(format!("#{}", summary.number))),
                     )
                     .children(check_out)
-                    .child(
+                    .children(web.map(|web| {
                         Button::new("open-pull-on-web")
                             .ghost()
                             .small()
                             .icon(IconName::ExternalLink)
                             .tooltip(format!("Open on {}", self.hosting.service))
-                            .on_click(move |_, _, cx| cx.open_url(&web)),
-                    ),
+                            .on_click(move |_, _, cx| cx.open_url(&web))
+                    })),
             )
             .child(
                 h_flex()
@@ -654,7 +654,7 @@ impl PullView {
                 let lead = rollup(checks).map_or_else(|| div().into_any_element(), |state| mark_icon(check_mark(state), cx));
                 rows.push(head(lead, "Checks", checks_summary(checks)).into_any_element());
                 rows.extend(checks.iter().enumerate().map(|(ix, check)| {
-                    let page = check.web_url.clone();
+                    let page = check.web_url.as_deref().and_then(web_page);
                     h_flex()
                         .h(px(32.))
                         .pl_3()
@@ -858,6 +858,11 @@ impl Render for PullView {
     }
 }
 
+fn web_page(address: &str) -> Option<String> {
+    let scheme = address.split_once("://")?.0.to_ascii_lowercase();
+    matches!(scheme.as_str(), "https" | "http").then(|| address.to_owned())
+}
+
 fn readable_time(timestamp: &str) -> String {
     let shown: String = timestamp.chars().take(16).map(|character| if character == 'T' { ' ' } else { character }).collect();
     if shown.len() == 16 { shown } else { timestamp.to_owned() }
@@ -942,7 +947,16 @@ fn branch_chip(name: &str, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::readable_time;
+    use super::{readable_time, web_page};
+
+    #[test]
+    fn only_web_pages_are_opened_from_what_a_server_says() {
+        assert_eq!(web_page("https://ci.example/build/7").as_deref(), Some("https://ci.example/build/7"));
+        assert_eq!(web_page("HTTP://ci.example/build/7").as_deref(), Some("HTTP://ci.example/build/7"));
+        for strange in ["//elsewhere/share/tool.exe", "file:///C:/tools/tool.exe", "ms-msdt://x", "tool.exe", ""] {
+            assert_eq!(web_page(strange), None, "{strange}");
+        }
+    }
 
     #[test]
     fn server_times_read_as_date_and_minute() {
