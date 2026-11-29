@@ -15,6 +15,7 @@ use crate::git::without_console_window;
 
 const PROBED_ENTRIES: &str = "format=duration,bit_rate:stream=codec_type,codec_name,width,height,r_frame_rate,sample_rate,channels";
 const SOUND_RATE: u32 = 44_100;
+const PIPED_PIECE_BYTES: usize = 64 * 1024;
 const THUMB_WIDTH: u32 = 64;
 const THUMB_HEIGHT: u32 = 36;
 const THUMBS_PER_SECOND: f64 = 2.;
@@ -163,24 +164,38 @@ pub(crate) fn frame_at(path: &Path, seconds: f64, size: (u32, u32)) -> Result<Pi
 }
 
 pub(crate) fn soundtrack(path: &Path) -> Result<Option<Sound>> {
-    let output = tool("ffmpeg")
+    let mut output = tool("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
         .args(["-vn", "-ac", "2", "-ar"])
         .arg(SOUND_RATE.to_string())
         .args(["-f", "s16le", "-"])
         .stdout(Stdio::piped())
-        .output()
+        .spawn()
         .context("Couldn't run ffmpeg")?;
-    if !output.status.success() || output.stdout.is_empty() {
+    let samples = output.stdout.take().map(samples_piped).unwrap_or_default();
+    let finished = output.wait().context("Couldn't run ffmpeg")?;
+    if !finished.success() || samples.is_empty() {
         return Ok(None);
     }
-    let samples = output
-        .stdout
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
     Ok(Some(Sound::from_pcm(SOUND_RATE, 2, samples)))
+}
+
+fn samples_piped(mut pipe: impl std::io::Read) -> Vec<i16> {
+    let mut samples = Vec::new();
+    let mut piece = vec![0u8; PIPED_PIECE_BYTES];
+    let mut held = 0;
+    while let Ok(read) = pipe.read(&mut piece[held..]) {
+        if read == 0 {
+            break;
+        }
+        let filled = held + read;
+        let whole = filled - filled % 2;
+        samples.extend(piece[..whole].chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])));
+        piece.copy_within(whole..filled, 0);
+        held = filled - whole;
+    }
+    samples
 }
 
 pub(crate) fn thumbnails(path: &Path) -> Result<Vec<Vec<u8>>> {
@@ -310,7 +325,27 @@ impl Drop for FrameStream {
 
 #[cfg(test)]
 mod tests {
-    use super::{VideoFacts, visible_changes};
+    use super::{VideoFacts, samples_piped, visible_changes};
+
+    struct OneByteAtATime(Vec<u8>);
+
+    impl std::io::Read for OneByteAtATime {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            if self.0.is_empty() || into.is_empty() {
+                return Ok(0);
+            }
+            into[0] = self.0.remove(0);
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn piped_samples_survive_being_split_anywhere() {
+        let bytes: Vec<u8> = [1i16, -2, 300, -32768].iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        assert_eq!(samples_piped(bytes.as_slice()), [1, -2, 300, -32768]);
+        assert_eq!(samples_piped(OneByteAtATime(bytes.clone())), [1, -2, 300, -32768]);
+        assert_eq!(samples_piped(&bytes[..3]), [1]);
+    }
 
     #[test]
     fn ffprobe_lines_become_the_video_details() {

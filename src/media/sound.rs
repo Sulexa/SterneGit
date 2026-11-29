@@ -193,21 +193,21 @@ impl Sound {
         if block == 0 || hop == 0 || frames < block {
             return None;
         }
-        let mut squares = vec![0f64; frames];
-        for channel in 0..self.channels.min(2) {
-            let mut filter = KWeighting::new(rate);
-            for (frame, square) in squares.iter_mut().enumerate() {
+        let mut filters: Vec<KWeighting> = (0..self.channels.min(2)).map(|_| KWeighting::new(rate)).collect();
+        let mut latest_squares = vec![0f64; block];
+        let mut blocks: Vec<f64> = Vec::with_capacity((frames - block) / hop + 1);
+        for frame in 0..frames {
+            let mut square = 0.;
+            for (channel, filter) in filters.iter_mut().enumerate() {
                 let value = filter.next(f64::from(self.value(frame, channel)));
-                *square += value * value;
+                square += value * value;
+            }
+            latest_squares[frame % block] = square;
+            let heard = frame + 1;
+            if heard >= block && (heard - block) % hop == 0 {
+                blocks.push(latest_squares.iter().sum::<f64>() / block as f64);
             }
         }
-        let mut sums = vec![0f64; frames + 1];
-        for (frame, square) in squares.iter().enumerate() {
-            sums[frame + 1] = sums[frame] + square;
-        }
-        let blocks: Vec<f64> = (0..=(frames - block) / hop)
-            .map(|ix| (sums[ix * hop + block] - sums[ix * hop]) / block as f64)
-            .collect();
         let loudness = |power: f64| LOUDNESS_OFFSET + 10. * power.log10();
         let above = |threshold: f64| -> Vec<f64> {
             blocks
