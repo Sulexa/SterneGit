@@ -1,8 +1,9 @@
 use std::{
     ffi::OsStr,
     io::{Read as _, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -13,6 +14,9 @@ pub(crate) const READ_ONLY: &str = "--no-optional-locks";
 pub(crate) const UNIQUE_LINES_FIRST: &str = "--histogram";
 const NO_EDITOR: &str = ":";
 const GIT_MISSING: &str = "Couldn't run git. Is it installed and on PATH?";
+const STOPPED: &str = "Stopped before it finished";
+
+static REACHING_A_REMOTE: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
@@ -39,8 +43,63 @@ pub(crate) fn run_with_access<A: AsRef<OsStr>>(
     let mut all = access.config_args();
     all.extend(args.iter().map(|arg| arg.as_ref().to_owned()));
     let mut command = git(location, &all);
-    command.envs(access.environment());
-    checked(command.output().context(GIT_MISSING)?, exit)
+    command.envs(access.environment()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    heading_its_own_processes(&mut command);
+    let child = command.spawn().context(GIT_MISSING)?;
+    let id = child.id();
+    reaching_a_remote().push((location.to_owned(), id));
+    let output = child.wait_with_output();
+    let mut reaching = reaching_a_remote();
+    let ran_to_its_end = reaching.iter().any(|(_, known)| *known == id);
+    reaching.retain(|(_, known)| *known != id);
+    drop(reaching);
+    if !ran_to_its_end {
+        bail!(STOPPED);
+    }
+    checked(output?, exit)
+}
+
+fn reaching_a_remote() -> MutexGuard<'static, Vec<(PathBuf, u32)>> {
+    REACHING_A_REMOTE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn stop_reaching_a_remote(location: &Path) -> bool {
+    let mut reaching = reaching_a_remote();
+    let stopped: Vec<u32> = reaching.iter().filter(|(place, _)| place == location).map(|(_, id)| *id).collect();
+    reaching.retain(|(place, _)| place != location);
+    drop(reaching);
+    for id in &stopped {
+        stop_with_its_children(*id);
+    }
+    !stopped.is_empty()
+}
+
+#[cfg(windows)]
+fn heading_its_own_processes(_: &mut Command) {}
+
+#[cfg(not(windows))]
+fn heading_its_own_processes(command: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    command.process_group(0);
+}
+
+#[cfg(windows)]
+fn stop_with_its_children(id: u32) {
+    let mut taskkill = Command::new("taskkill");
+    taskkill
+        .args(["/PID", &id.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    without_console_window(&mut taskkill);
+    let _ = taskkill.status();
+}
+
+#[cfg(not(windows))]
+fn stop_with_its_children(id: u32) {
+    if let Ok(group) = i32::try_from(id) {
+        unsafe { libc::kill(-group, libc::SIGTERM) };
+    }
 }
 
 pub(crate) fn run_with_input<A: AsRef<OsStr>>(
@@ -135,8 +194,30 @@ pub(crate) fn without_console_window(_: &mut Command) {}
 mod tests {
     use anyhow::Result;
 
-    use super::{Exit, run};
-    use crate::git::scratch::ScratchRepo;
+    use std::time::{Duration, Instant};
+
+    use super::{Exit, STOPPED, run, run_with_access, stop_reaching_a_remote};
+    use crate::git::{Access, scratch::ScratchRepo};
+
+    #[test]
+    fn git_reaching_a_remote_can_be_stopped_with_the_processes_it_started() -> Result<()> {
+        let scratch = ScratchRepo::new("stopped-while-reaching")?;
+        let location = scratch.dir.clone();
+        let started = Instant::now();
+        let waiting = std::thread::spawn({
+            let location = location.clone();
+            move || run_with_access(&location, &Access::default(), &["-c", "alias.wait=!sleep 60", "wait"], Exit::Success)
+        });
+        while !stop_reaching_a_remote(&location) {
+            assert!(started.elapsed() < Duration::from_secs(20), "git never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let stopped = waiting.join().unwrap().unwrap_err();
+        assert_eq!(stopped.to_string(), STOPPED);
+        assert!(started.elapsed() < Duration::from_secs(40));
+        assert!(!stop_reaching_a_remote(&location));
+        Ok(())
+    }
 
     #[test]
     fn a_failure_with_nothing_on_stderr_keeps_what_git_printed_or_its_exit_code() -> Result<()> {

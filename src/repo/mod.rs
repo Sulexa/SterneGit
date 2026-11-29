@@ -2039,6 +2039,9 @@ impl RepoView {
             .on_run(cx.listener(|this, operation: &Operation, window, cx| {
                 this.run(*operation, window, cx)
             }))
+            .on_stop(cx.listener(|this, _: &Operation, _, cx| {
+                this.repository.update(cx, |repository, cx| repository.stop_reaching_the_remote(cx))
+            }))
             .on_pull_mode(cx.listener(|this, mode: &PullMode, _, cx| {
                 this.repository
                     .update(cx, |repository, cx| repository.choose_pull_mode(*mode, cx))

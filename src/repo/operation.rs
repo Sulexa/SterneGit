@@ -34,6 +34,10 @@ impl Operation {
         }
     }
 
+    pub(crate) fn reaches_a_remote(self) -> bool {
+        matches!(self, Operation::Pull | Operation::Push)
+    }
+
     pub(crate) fn failed(self) -> &'static str {
         match self {
             Operation::Pull => "Pull failed",

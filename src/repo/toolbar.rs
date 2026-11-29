@@ -36,6 +36,7 @@ const PULL_SPLIT: &str = "toolbar-pull-split";
 const OTHER_HALF_HOVER_OPACITY: f32 = 0.25;
 const FLOW_GROUP_AT: usize = 3;
 const FLOW_TOOLTIP: &str = "Start and finish feature, release and hotfix branches";
+const STOP: &str = "Stop";
 const NO_FINISH: &str = "The checked-out branch has no finish";
 const GROUPS: [&[Operation]; 3] = [
     &[Operation::Pull, Operation::Push],
@@ -103,6 +104,7 @@ impl ToolbarState {
 pub(crate) struct RepoToolbar {
     state: ToolbarState,
     on_run: Option<Handler<Operation>>,
+    on_stop: Option<Handler<Operation>>,
     on_pull_mode: Option<Handler<PullMode>>,
     on_find: Option<Handler<()>>,
     on_flow: Option<Handler<FlowAction>>,
@@ -115,6 +117,7 @@ impl RepoToolbar {
         Self {
             state,
             on_run: None,
+            on_stop: None,
             on_pull_mode: None,
             on_find: None,
             on_flow: None,
@@ -166,6 +169,14 @@ impl RepoToolbar {
         callback: impl Fn(&Operation, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_run = Some(handler(callback));
+        self
+    }
+
+    pub(crate) fn on_stop(
+        mut self,
+        callback: impl Fn(&Operation, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_stop = Some(handler(callback));
         self
     }
 
@@ -234,24 +245,29 @@ impl RepoToolbar {
         } else {
             Icon::new(icon(operation)).into_any_element()
         };
-        let on_run = self.on_run.clone();
+        let on_stop = self.on_stop.clone().filter(|_| running && operation.reaches_a_remote());
+        let on_click = on_stop.clone().or_else(|| self.on_run.clone());
+        let (label, tip) = match on_stop {
+            Some(_) => (STOP, SharedString::from(format!("Stop this {}", operation.label().to_lowercase()))),
+            None => (operation.label(), tooltip(operation, self.state.pull_mode)),
+        };
         Button::new(button_id(operation))
             .ghost()
             .h(px(BUTTON_HEIGHT))
             .min_w(px(BUTTON_MIN_WIDTH))
             .px_2()
-            .tooltip(tooltip(operation, self.state.pull_mode))
-            .loading(running)
+            .tooltip(tip)
+            .loading(running && on_stop.is_none())
             .disabled(!running && !self.state.enabled(operation))
             .child(
                 v_flex()
                     .items_center()
                     .gap_0p5()
                     .child(glyph)
-                    .child(div().xs_text().child(operation.label())),
+                    .child(div().xs_text().child(label)),
             )
-            .when_some(on_run, |button, on_run| {
-                button.on_click(move |_, window, cx| on_run(&operation, window, cx))
+            .when_some(on_click, |button, on_click| {
+                button.on_click(move |_, window, cx| on_click(&operation, window, cx))
             })
     }
 

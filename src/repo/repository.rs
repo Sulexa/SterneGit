@@ -498,6 +498,17 @@ impl Repository {
         }
     }
 
+    pub(crate) fn stop_reaching_the_remote(&mut self, cx: &mut Context<Self>) {
+        let Some(location) = self.repo().map(|repo| repo.location().to_owned()) else {
+            return;
+        };
+        cx.background_executor()
+            .spawn(async move {
+                git::stop_reaching_a_remote(&location);
+            })
+            .detach();
+    }
+
     pub(crate) fn fetch_unattended(&mut self, cx: &mut Context<Self>) {
         self.fetch_as(Attendance::Unattended, cx);
     }
