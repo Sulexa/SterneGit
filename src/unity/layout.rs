@@ -72,8 +72,3 @@ pub(crate) struct Layout {
     pub(crate) spots: Vec<Spot>,
 }
 
-impl Layout {
-    pub(crate) fn spot(&self, key: Key) -> Option<&Spot> {
-        self.spots.iter().find(|spot| spot.key == key)
-    }
-}

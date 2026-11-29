@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
@@ -109,20 +112,28 @@ struct Placed {
     after: Option<Spot>,
 }
 
+fn spots_by_key(layout: Option<&Layout>) -> HashMap<i64, &Spot> {
+    let mut spots = HashMap::new();
+    for spot in layout.map(|layout| layout.spots.as_slice()).unwrap_or_default() {
+        spots.entry(spot.key).or_insert(spot);
+    }
+    spots
+}
+
 fn placed(compare: &UnityCompare) -> Vec<Placed> {
     let [before, after] = compare.files.layouts();
-    let mut keys: Vec<i64> = after.map(|layout| layout.spots.iter().map(|spot| spot.key).collect()).unwrap_or_default();
-    for spot in before.map(|layout| layout.spots.as_slice()).unwrap_or_default() {
-        if !keys.contains(&spot.key) {
-            keys.push(spot.key);
-        }
-    }
-    keys.into_iter()
+    let (before_spots, after_spots) = (spots_by_key(before), spots_by_key(after));
+    let mut seen = HashSet::new();
+    [after, before]
+        .into_iter()
+        .flatten()
+        .flat_map(|layout| layout.spots.iter().map(|spot| spot.key))
+        .filter(|key| seen.insert(*key))
         .map(|key| Placed {
             key,
             state: compare.comparison.state_of(key),
-            before: before.and_then(|layout: &Layout| layout.spot(key)).cloned(),
-            after: after.and_then(|layout: &Layout| layout.spot(key)).cloned(),
+            before: before_spots.get(&key).map(|spot| (*spot).clone()),
+            after: after_spots.get(&key).map(|spot| (*spot).clone()),
         })
         .collect()
 }

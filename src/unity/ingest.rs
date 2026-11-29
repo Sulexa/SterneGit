@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
 };
 
@@ -28,7 +28,7 @@ pub(crate) fn key_of(id: &str) -> Key {
 
 pub(crate) fn model(read: &protocol::Model) -> Model {
     let items: Vec<Item> = read.objects.iter().map(item).collect();
-    let keys: Vec<Key> = items.iter().map(|item| item.key).collect();
+    let keys: HashSet<Key> = items.iter().map(|item| item.key).collect();
     let mut children: HashMap<Key, Vec<Key>> = HashMap::new();
     let mut roots = Vec::new();
     for item in &items {
@@ -38,7 +38,7 @@ pub(crate) fn model(read: &protocol::Model) -> Model {
             None => {}
         }
     }
-    Model { items, roots, children }
+    Model::of(items, roots, children)
 }
 
 fn item(object: &protocol::Object) -> Item {

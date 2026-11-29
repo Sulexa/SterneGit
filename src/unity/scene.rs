@@ -34,10 +34,19 @@ pub(crate) struct Model {
     pub(crate) items: Vec<Item>,
     pub(crate) roots: Vec<Key>,
     pub(crate) children: HashMap<Key, Vec<Key>>,
+    places: HashMap<Key, usize>,
 }
 
 impl Model {
+    pub(crate) fn of(items: Vec<Item>, roots: Vec<Key>, children: HashMap<Key, Vec<Key>>) -> Self {
+        let mut places = HashMap::with_capacity(items.len());
+        for (place, item) in items.iter().enumerate() {
+            places.entry(item.key).or_insert(place);
+        }
+        Self { items, roots, children, places }
+    }
+
     pub(crate) fn item(&self, key: Key) -> Option<&Item> {
-        self.items.iter().find(|item| item.key == key)
+        self.places.get(&key).map(|place| &self.items[*place])
     }
 }

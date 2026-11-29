@@ -94,6 +94,7 @@ pub(crate) struct Comparison {
     pub(crate) objects: Vec<ObjectChange>,
     pub(crate) hidden: usize,
     pub(crate) anchors: Vec<Anchor>,
+    states: HashMap<Key, State>,
 }
 
 impl Comparison {
@@ -102,10 +103,7 @@ impl Comparison {
     }
 
     pub(crate) fn state_of(&self, key: Key) -> State {
-        self.objects
-            .iter()
-            .find(|object| object.key == key)
-            .map_or(State::Same, |object| object.state)
+        self.states.get(&key).copied().unwrap_or(State::Same)
     }
 }
 
@@ -123,7 +121,10 @@ pub(crate) fn compare(before: Option<&Model>, after: Option<&Model>, options: Op
             objects.push(object);
         }
     }
-    let states: HashMap<Key, State> = objects.iter().map(|object| (object.key, object.state)).collect();
+    let mut states: HashMap<Key, State> = HashMap::with_capacity(objects.len());
+    for object in &objects {
+        states.entry(object.key).or_insert(object.state);
+    }
     let tree = if before.roots.is_empty() && after.roots.is_empty() {
         Vec::new()
     } else {
@@ -135,6 +136,7 @@ pub(crate) fn compare(before: Option<&Model>, after: Option<&Model>, options: Op
         objects,
         hidden,
         anchors,
+        states,
     }
 }
 
