@@ -1447,7 +1447,7 @@ const Screens = (() => {
     {
       id: 'flow-finish-conflict',
       title: 'Finish stopped on a conflict',
-      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. A notification says the same and names the steps left. Abort merge stops the finish and keeps the steps already done. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
+      about: "The finish's plan is saved in the git dir before its first step. Here release/0.3.0 went into main and was tagged, then the merge into develop stopped on a conflict. The operation bar says which finish and which step; resolving and pressing Commit merge carries on with the steps left, Delete and Push. A notification says the same and names the steps left. Abort merge stops the finish and keeps the steps already done. Only the finish's own merge does this: another merge, cherry-pick or revert waiting while a plan is saved gets the plain operation bar, and continuing or aborting it leaves the plan as it was. Opening the repository with a saved plan and nothing underway offers to finish the rest or drop it.",
       source: 'src/repo/operation_bar.rs',
       render: () => flowScreen({ operation: flowed.finishing, conflicts: rebaseChanges.conflicted.length }),
     },
