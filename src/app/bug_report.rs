@@ -7,7 +7,6 @@ use crate::git;
 
 pub(crate) const REPORT_BUG: &str = "Report a bug on GitHub";
 const NEW_ISSUE: &str = "https://github.com/Sulexa/SterneGit/issues/new";
-const BUG_FORM: &str = "bug_report.yml";
 
 #[derive(Debug)]
 struct Versions {
@@ -26,15 +25,18 @@ impl Versions {
     }
 
     fn report_url(&self) -> Url {
-        let mut fields = vec![
-            ("template", BUG_FORM),
-            ("version", self.sternegit.as_str()),
-            ("system", self.system.as_str()),
-        ];
-        if let Some(git) = &self.git {
-            fields.push(("git", git));
-        }
-        Url::parse_with_params(NEW_ISSUE, fields).expect("the new issue address is a valid URL")
+        Url::parse_with_params(NEW_ISSUE, [("labels", "bug"), ("body", self.body().as_str())])
+            .expect("the new issue address is a valid URL")
+    }
+
+    fn body(&self) -> String {
+        let git = self.git.as_deref().unwrap_or("not found");
+        format!(
+            "### Steps to reproduce\n\n1. \n\n### What you expected\n\n\n\n### What happened instead\n\n\n\n\
+             ### Screenshot\n\nPaste or drag a screenshot of the problem here.\n\n\
+             ### Versions\n\n- SterneGit: {}\n- System: {}\n- Git: {git}\n",
+            self.sternegit, self.system
+        )
     }
 }
 
@@ -104,18 +106,31 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_report_opens_the_bug_form_with_the_versions_filled_in() {
-        assert_eq!(
-            versions(Some("2.47.1.windows.1")).report_url().as_str(),
-            "https://github.com/Sulexa/SterneGit/issues/new?template=bug_report.yml&version=0.4.0&system=Windows+10.0.26300.1234+%28x86_64%29&git=2.47.1.windows.1"
-        );
+    fn body_of(url: &url::Url) -> String {
+        url.query_pairs().find(|(name, _)| name == "body").map(|(_, body)| body.into_owned()).unwrap_or_default()
     }
 
     #[test]
-    fn without_git_the_report_leaves_its_field_empty() {
-        let url = versions(None).report_url();
-        assert!(url.query_pairs().all(|(name, _)| name != "git"));
+    fn the_report_opens_a_new_bug_with_the_versions_in_its_body() {
+        let url = versions(Some("2.47.1.windows.1")).report_url();
+        assert!(url.as_str().starts_with("https://github.com/Sulexa/SterneGit/issues/new?labels=bug&body="));
+        assert!(body_of(&url).ends_with(
+            "\n\n### Versions\n\n- SterneGit: 0.4.0\n- System: Windows 10.0.26300.1234 (x86_64)\n- Git: 2.47.1.windows.1\n"
+        ));
+    }
+
+    #[test]
+    fn the_report_asks_for_the_steps_and_a_screenshot_each_under_its_own_heading() {
+        let body = body_of(&versions(None).report_url());
+        assert!(body.starts_with("### Steps to reproduce\n"));
+        for heading in ["### What you expected", "### What happened instead", "### Screenshot"] {
+            assert!(body.contains(&format!("\n\n{heading}\n\n")), "{heading}");
+        }
+    }
+
+    #[test]
+    fn without_git_the_report_says_it_was_not_found() {
+        assert!(body_of(&versions(None).report_url()).ends_with("- Git: not found\n"));
     }
 
     #[test]
