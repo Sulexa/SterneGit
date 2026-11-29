@@ -97,6 +97,8 @@ impl std::fmt::Display for Changed {
 
 impl std::error::Error for Changed {}
 
+const NOT_YET_IN_PLACE: &str = ".sternegit-fix";
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OutOfReach(pub(crate) String);
 
@@ -118,8 +120,24 @@ pub(crate) fn apply_edits(repo: &Repo, edits: &[Edit]) -> Result<()> {
             return Err(Changed(edit.path.clone()).into());
         }
     }
-    for edit in edits {
-        std::fs::write(repo.location().join(&edit.path), &edit.text)?;
+    let written: Vec<(PathBuf, PathBuf)> = edits
+        .iter()
+        .map(|edit| {
+            let file = repo.location().join(&edit.path);
+            let mut beside = file.clone().into_os_string();
+            beside.push(NOT_YET_IN_PLACE);
+            (PathBuf::from(beside), file)
+        })
+        .collect();
+    let all_written = edits.iter().zip(&written).try_for_each(|(edit, (beside, _))| std::fs::write(beside, &edit.text));
+    if let Err(error) = all_written {
+        for (beside, _) in &written {
+            let _ = std::fs::remove_file(beside);
+        }
+        return Err(error.into());
+    }
+    for (beside, file) in &written {
+        std::fs::rename(beside, file)?;
     }
     Ok(())
 }
