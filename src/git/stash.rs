@@ -166,6 +166,14 @@ impl Repo {
         }
     }
 
+    pub(super) fn untracked_of_stash(&self, id: ObjectId) -> Option<ObjectId> {
+        let local = self.local();
+        let untracked = local.find_commit(id).ok()?.parent_ids().nth(2)?.detach();
+        stash_ids_newest_first(&local)
+            .contains(&id)
+            .then_some(untracked)
+    }
+
     pub(super) fn latest_stash(&self) -> Option<ObjectId> {
         let local = self.local();
         let stash = local.try_find_reference(STASH).ok()??;
@@ -217,9 +225,16 @@ fn left_unapplied(error: &anyhow::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use anyhow::Result;
 
-    use crate::git::{Refusal, scratch::ScratchRepo};
+    use crate::git::{
+        Refusal,
+        patch::{Baseline, Whitespace},
+        scratch::ScratchRepo,
+        version::Revision,
+    };
 
     fn changed_paths(scratch: &ScratchRepo) -> Result<Vec<String>> {
         let status = scratch.open()?.0.status()?;
@@ -249,6 +264,35 @@ mod tests {
         repo.pop_stash()?;
         assert_eq!(changed_paths(&scratch)?, ["tracked.txt", "untracked.txt"]);
         assert!(!repo.has_stash());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stash_shows_its_new_files_beside_its_changes() -> Result<()> {
+        let scratch = ScratchRepo::new("stash-new-files")?;
+        scratch.write("tracked.txt", "one\n")?;
+        scratch.git(&["add", "tracked.txt"])?;
+        scratch.commit("first")?;
+        scratch.write("tracked.txt", "two\n")?;
+        scratch.write("untracked.txt", "new\n")?;
+        let (repo, _) = scratch.open()?;
+        repo.stash()?;
+        let stash = repo.latest_stash().expect("a stash was made");
+        let patch = repo.commit_details(stash)?.patch;
+        assert!(patch.contains("b/tracked.txt"));
+        assert!(patch.contains("b/untracked.txt"));
+        let parent = repo.local().find_commit(stash)?.parent_ids().next().map(|id| id.detach());
+        let one = repo.commit_file_patch(
+            stash,
+            Baseline::FirstParent(parent),
+            &[OsStr::new("untracked.txt")],
+            Whitespace::Compared,
+        )?;
+        assert!(one.contains("+new"));
+        assert_eq!(
+            repo.file_bytes(Revision::Commit(stash), OsStr::new("untracked.txt"))?,
+            b"new\n"
+        );
         Ok(())
     }
 

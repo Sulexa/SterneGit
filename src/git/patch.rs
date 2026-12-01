@@ -104,13 +104,20 @@ pub(crate) enum FilePatch {
 impl Repo {
     pub(crate) fn commit_details(&self, id: ObjectId) -> Result<CommitDetails> {
         let body = message_body(&self.local().find_commit(id)?);
+        let mut patch = self.commit_patch(id)?;
+        if let Some(untracked) = self.untracked_of_stash(id) {
+            patch.push_str(&self.commit_patch(untracked)?);
+        }
+        Ok(CommitDetails { body, patch })
+    }
+
+    fn commit_patch(&self, id: ObjectId) -> Result<String> {
         let id = id.to_string();
         let skipping = self.skipping_big_binaries_of_commit(&id);
         let mut args: Vec<&str> = skipping.iter().map(String::as_str).collect();
         args.extend(COMMIT_PATCH);
         args.extend([id.as_str(), "--"]);
-        let patch = run_text(&self.location, &args, Exit::Success)?;
-        Ok(CommitDetails { body, patch })
+        run_text(&self.location, &args, Exit::Success)
     }
 
     pub(crate) fn message(&self, id: ObjectId) -> Result<String> {
@@ -190,6 +197,22 @@ impl Repo {
     }
 
     pub(crate) fn commit_file_patch(
+        &self,
+        id: ObjectId,
+        baseline: Baseline,
+        paths: &[&OsStr],
+        whitespace: Whitespace,
+    ) -> Result<String> {
+        let patch = self.commit_file_patch_of(id, baseline, paths, whitespace)?;
+        match (baseline, self.untracked_of_stash(id)) {
+            (Baseline::FirstParent(_), Some(untracked)) if patch.is_empty() => {
+                self.commit_file_patch_of(untracked, baseline, paths, whitespace)
+            }
+            _ => Ok(patch),
+        }
+    }
+
+    fn commit_file_patch_of(
         &self,
         id: ObjectId,
         baseline: Baseline,

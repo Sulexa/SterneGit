@@ -51,6 +51,14 @@ impl Repo {
         {
             return Ok(bytes);
         }
+        if let (Revision::Commit(id), Some(path)) = (revision, path.to_str())
+            && let Some(bytes) = self
+                .untracked_of_stash(id)
+                .and_then(|untracked| self.tree_of(Revision::Commit(untracked)))
+                .and_then(|tree| self.blob_in_tree(tree, path))
+        {
+            return Ok(bytes);
+        }
         match revision.spec(path) {
             None => {
                 let on_disk = self.location().join(path);
