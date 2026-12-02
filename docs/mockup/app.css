@@ -751,6 +751,8 @@
   gap: 8px;
   padding-right: 4px;
 }
+.change-section .file-row,
+.change-section .folder-row { padding-right: 12px; }
 .change-section > .hint { height: auto; flex: 1; }
 
 .message-body {

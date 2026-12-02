@@ -891,7 +891,7 @@ fn change_folder_row(
         folder.name,
         folder.depth,
         folder.open,
-        Some(h_flex().flex_none().children(discard).child(move_button).into_any_element()),
+        Some(h_flex().flex_none().pr_2().children(discard).child(move_button).into_any_element()),
         cx,
     )
     .group(ROW_GROUP)
@@ -965,7 +965,7 @@ fn change_row(
         place,
         selected,
         tags,
-        h_flex().flex_none().children(discard).child(move_button),
+        h_flex().flex_none().pr_2().children(discard).child(move_button),
         cx,
     )
     .group(ROW_GROUP)
