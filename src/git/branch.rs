@@ -150,7 +150,9 @@ impl Repo {
 }
 
 pub(super) fn is_changes_in_the_way(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<Refusal>() == Some(&Refusal::ChangesInTheWay)
+    error
+        .downcast_ref::<Refusal>()
+        .is_some_and(Refusal::is_changes_in_the_way)
 }
 
 #[cfg(test)]
