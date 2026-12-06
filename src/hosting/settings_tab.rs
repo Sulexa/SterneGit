@@ -12,7 +12,9 @@ use gpui_kit::{
 use super::{failure::Trouble, interface_page::zoom_label, updates_page::ready_version};
 use crate::{
     accounts::AccountId,
+    ask::AgentChoices,
     app::{
+        agent::{Agent, check_agent},
         connectors::{Connectors, mark_seen, note_failure},
         readers::{Readers, mark_seen as mark_reader_seen},
         updates::Updates,
@@ -30,6 +32,7 @@ const ACCOUNTS: &str = "Accounts";
 const CONNECTORS: &str = "Connectors";
 const READERS: &str = "Readers";
 const INTERFACE: &str = "Interface";
+const AGENT: &str = "Agent";
 const UPDATES: &str = "Updates";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,7 @@ pub(crate) enum Page {
     Readers,
     Reader(ReaderId),
     Interface,
+    Agent,
     Updates,
 }
 
@@ -54,10 +58,12 @@ pub(crate) struct SettingsTab {
     pub(super) page: Page,
     pub(super) server_keys: Option<(AccountId, ServerKeys)>,
     pub(super) note: Option<SharedString>,
+    pub(super) agent: Option<AgentChoices>,
     focus: FocusHandle,
     _connectors: Subscription,
     _readers: Subscription,
     _updates: Subscription,
+    _agent: Subscription,
 }
 
 impl SettingsTab {
@@ -75,10 +81,12 @@ impl SettingsTab {
             page: Page::Accounts,
             server_keys: None,
             note: None,
+            agent: None,
             focus: cx.focus_handle(),
             _connectors: connectors,
             _readers: readers,
             _updates: updates,
+            _agent: cx.observe_global::<Agent>(|_, cx| cx.notify()),
         };
         this.show(page, cx);
         this
@@ -86,6 +94,9 @@ impl SettingsTab {
 
     pub(crate) fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.note = None;
+        if page == Page::Agent {
+            check_agent(cx);
+        }
         if let Page::Connector(id) = &page {
             let updated = Connectors::of(cx)
                 .connector(id)
@@ -151,7 +162,7 @@ impl SettingsTab {
             Page::Account(id) => connectors.is_ready() && connectors.account(id).is_none(),
             Page::Connector(id) => connectors.is_ready() && connectors.connector(id).is_none(),
             Page::Reader(id) => Readers::of(cx).is_ready() && Readers::of(cx).reader(id).is_none(),
-            Page::Accounts | Page::Connectors | Page::Readers | Page::Interface | Page::Updates => false,
+            Page::Accounts | Page::Connectors | Page::Readers | Page::Interface | Page::Agent | Page::Updates => false,
         };
         if gone {
             self.page = match self.page {
@@ -234,6 +245,10 @@ impl SettingsTab {
                     .on_click(cx.listener(|this, _, _, cx| this.show(Page::Interface, cx))),
             )
             .child(
+                nav_row("settings-agent", IconName::MessageCircleQuestionMark, AGENT, self.page == Page::Agent, div().into_any_element())
+                    .on_click(cx.listener(|this, _, _, cx| this.show(Page::Agent, cx))),
+            )
+            .child(
                 nav_row("settings-updates", IconName::Download, UPDATES, self.page == Page::Updates, ready)
                     .on_click(cx.listener(|this, _, _, cx| this.show(Page::Updates, cx))),
             )
@@ -256,6 +271,7 @@ impl Render for SettingsTab {
             Page::Readers => self.readers_page(cx),
             Page::Reader(id) => self.reader_page(&id, cx),
             Page::Interface => self.interface_page(cx),
+            Page::Agent => self.agent_page(cx),
             Page::Updates => self.updates_page(cx),
         };
         h_flex()

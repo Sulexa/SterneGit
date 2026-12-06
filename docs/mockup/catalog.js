@@ -1203,6 +1203,21 @@ const Catalog = (() => {
           ],
         },
         {
+          name: 'AgentAnswer',
+          code: 'repo::agent_answer::answer_card',
+          source: 'src/repo/agent_answer.rs',
+          about: 'A question to the agent about lines of a text comparison, drawn under them like a ReviewNote, with its answer. Asking: the tern nods. Answered: where the answer comes from (the session, an excerpt of it, or the code alone), the text, and a field for a follow-up. Other ways: one tab per proposal, each with its code as a change and Ask for this one. Failed: the reason and Try again.',
+          variants: [
+            ['Asking', () => C.AgentAnswer({ from: 16, to: 18, ask: 'why', state: 'asking' }), { w: 800, h: 90 }],
+            ['Answered, from an excerpt', () => C.AgentAnswer({ from: 16, to: 18, ask: 'why', origin: { kind: 'excerpt', title: 'Show conflicted files in the changes list' }, answer: ['The session gives no reason for this check.'] }), { w: 800, h: 190 }],
+            ['Follow-up being written', () => C.AgentAnswer({ from: 16, to: 18, ask: 'explain', origin: { kind: 'session', title: 'Show conflicted files in the changes list' }, answer: ['These lines stop `file_patch` before it builds the diff.'], followUp: 'And for stashes?' }), { w: 800, h: 250 }],
+            ['Answered, from the session', () => C.AgentAnswer({ from: 16, to: 18, ask: 'why', origin: { kind: 'session', title: 'Show conflicted files in the changes list' }, answer: ['`file_patch` is also called by the commit panel and by the stash view, so the check lives here and not in each caller.'] }), { w: 800, h: 170 }],
+            ['Answered, from the code alone', () => C.AgentAnswer({ from: 33, ask: 'question', question: 'Can this fail on a file that is not UTF-8?', origin: { kind: 'code' }, answer: ['Yes. `read_to_string` returns an error on bytes that are not UTF-8.'] }), { w: 800, h: 170 }],
+            ['Other ways', () => C.AgentAnswer({ from: 16, to: 18, ask: 'ways', origin: { kind: 'session', title: 'Show conflicted files in the changes list' }, answer: ['One other way to write these lines.'], shown: 1, ways: [{ name: 'Check in the caller', about: '`file_patch` stays a plain wrapper; `patch_view` decides.', lines: [['-', '        if change.kind == ChangeKind::Conflicted {'], ['-', '            return self.conflicted(change);'], ['-', '        }']] }] }), { w: 800, h: 300 }],
+            ['Failed', () => C.AgentAnswer({ from: 16, to: 18, ask: 'explain', state: 'failed', reason: AskTexts.failures.signedOut }), { w: 800, h: 90 }],
+          ],
+        },
+        {
           name: 'ReviewNotes',
           code: 'repo::review_notes::review_notes',
           source: 'src/repo/review_notes.rs',
@@ -1587,6 +1602,18 @@ const Catalog = (() => {
             ['Nothing waiting', () => C.SettingsNav({ page: 'connectors', accounts: 3 }), { w: 224 }],
             ['Zoomed to 125 %', () => C.SettingsNav({ page: 'interface', accounts: 3, zoom: 125 }), { w: 224 }],
             ['An update is ready', () => C.SettingsNav({ page: 'updates', accounts: 3, update: '0.2.0' }), { w: 224 }],
+          ],
+        },
+        {
+          name: 'AgentPage',
+          code: 'hosting::agent_page::SettingsTab::agent_page',
+          source: 'src/hosting/agent_page.rs',
+          about: 'The Agent page of Settings: which claude program answers Ask the agent, found by SterneGit or chosen, and which model answers.',
+          variants: [
+            ['Program found', () => C.AgentPage({}), { w: 816 }],
+            ['Program chosen, Opus', () => C.AgentPage({ chosen: true, model: 'Opus' }), { w: 816 }],
+            ['Program not found', () => C.AgentPage({ program: '' }), { w: 816 }],
+            ['Not signed in', () => C.AgentPage({ signedIn: false }), { w: 816 }],
           ],
         },
         {

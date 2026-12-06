@@ -36,6 +36,7 @@ mod ref_menus;
 mod ref_tree;
 mod refs_list;
 mod repository;
+mod agent_answer;
 mod review_note;
 mod review_notes;
 mod saved_folds;
@@ -857,7 +858,10 @@ impl RepoView {
             return;
         };
         let repository = elsewhere.working.repository.clone();
-        repository.update(cx, |repository, cx| repository.check_notes(cx));
+        repository.update(cx, |repository, cx| {
+            repository.check_notes(cx);
+            repository.check_questions(cx);
+        });
         let read = repository.read(cx);
         let (Some(repo), Some(changes)) = (read.repo().cloned(), read.changes().cloned()) else {
             return;
@@ -2153,9 +2157,14 @@ impl RepoView {
     fn review_notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let repository = self.working().repository.read(cx);
         let notes = repository.notes().clone();
+        let asked = repository.questions().clone();
         let problem = repository.notes_problem().cloned();
         review_notes::review_notes(
             &notes,
+            review_notes::Questions {
+                asked: &asked,
+                is_answering: &|id| repository.is_answering(id),
+            },
             problem.as_ref(),
             handler(cx.listener(|this, id: &String, window, cx| this.open_note(id, window, cx))),
             handler(cx.listener(|this, _: &(), window, cx| this.copy_notes(window, cx))),
@@ -2179,21 +2188,32 @@ impl RepoView {
 
     fn open_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let repository = self.working().repository.read(cx);
-        let Some(placed) = repository.notes().iter().find(|placed| placed.note.id == id).cloned() else {
+        let noted = repository
+            .notes()
+            .iter()
+            .find(|placed| placed.note.id == id)
+            .map(|placed| (placed.note.file.clone(), placed.note.commit(), placed.note.is_staged()));
+        let asked = || {
+            repository
+                .questions()
+                .iter()
+                .find(|asked| asked.question.id == id)
+                .map(|asked| (asked.question.file.clone(), asked.question.commit(), asked.question.is_staged()))
+        };
+        let Some((file, on_commit, staged)) = noted.or_else(asked) else {
             return;
         };
-        let note = &placed.note;
-        match note.commit().and_then(|commit| ObjectId::from_hex(commit.as_bytes()).ok()) {
+        match on_commit.as_deref().and_then(|commit| ObjectId::from_hex(commit.as_bytes()).ok()) {
             Some(commit) => {
-                let shown = self.file_diff.read(cx).shows_commit_file(commit, &SharedString::from(note.file.clone()));
+                let shown = self.file_diff.read(cx).shows_commit_file(commit, &SharedString::from(file.clone()));
                 if !shown {
                     self.show_commit(commit, cx);
                 }
             }
-            None if note.commit().is_some() => return,
+            None if on_commit.is_some() => return,
             None => {
-                let side = if note.is_staged() { Side::Staged } else { Side::Unstaged };
-                let Some(change) = repository.changes().and_then(|changes| changes.find(side, &note.file)).cloned() else {
+                let side = if staged { Side::Staged } else { Side::Unstaged };
+                let Some(change) = repository.changes().and_then(|changes| changes.find(side, &file)).cloned() else {
                     return;
                 };
                 if !matches!(self.target, Target::WorkingTree { .. } | Target::Worktree { .. }) {

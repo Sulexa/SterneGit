@@ -94,6 +94,7 @@ const IconPaths = {
   eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
   'message-square': '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  'message-circle-question': '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   'file-code': '<path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/>',
   'circle-dot': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>',
@@ -494,6 +495,64 @@ const NoteTexts = {
   waiting: (count) => `${count} handled, waiting for you`,
   count: (count) => `${counted(count, 'review note', 'review notes')} in this file`,
 };
+
+const AskTexts = {
+  menu: 'Ask the agent',
+  kinds: { explain: 'Explain', why: 'Why this way?', ways: 'Other ways to write it' },
+  question: 'Ask a question…',
+  placeholder: 'What do you want to know about these lines?',
+  followUp: 'Ask a follow-up…',
+  ask: 'Ask',
+  keys: 'Ctrl+Enter asks · Esc cancels',
+  cancel: 'Cancel',
+  retry: 'Try again',
+  remove: 'Delete this answer',
+  you: 'You',
+  current: 'Current',
+  request: 'Ask for this one',
+  requestTooltip: 'Adds a review note on these lines that asks the agent to rewrite them this way',
+  untested: 'Written for this answer: not compiled, not tested.',
+  asking: 'Asking the agent…',
+  stopped: 'SterneGit closed before the answer came.',
+  origin: {
+    session: (title) => `From the session that wrote these lines · ${title}`,
+    excerpt: (title) => `From an excerpt of the session that wrote these lines · ${title}. The session was summarised to make room after it worked on this file, so a copy of it no longer holds that work.`,
+    code: 'No session found for these lines: answered from the code alone, so the reasons are a guess.',
+  },
+  wholeSession: 'Ask the whole session',
+  wholeSessionTooltip: 'Asks a copy of the session instead: it holds only a summary of the time it wrote these lines',
+  agent: 'Agent',
+  agentAbout: "Ask the agent, in the menu of a comparison's lines, has an agent explain code, say why it was written that way or propose other ways. The answer comes from a copy of the session that wrote the lines when SterneGit finds it. The menu shows once the program below is found and signed in.",
+  program: 'Program',
+  programAbout: 'The claude program that answers. SterneGit looks for it on the PATH, then where the Claude desktop app keeps its own.',
+  account: 'Claude account',
+  accountAbout: 'Questions are asked with your Claude account and count on its plan. Sign in opens a terminal that runs claude auth login: finish in the browser page it opens. SterneGit never sees your password.',
+  signedIn: 'Signed in',
+  signedOut: 'Not signed in',
+  noProgram: 'Needs the program above',
+  signIn: 'Sign in',
+  checkAgain: 'Check again',
+  found: (path) => `Found: ${path}`,
+  chosen: (path) => `Chosen: ${path}`,
+  notFound: 'Not found on this computer',
+  choose: 'Choose…',
+  findIt: 'Find it for me',
+  model: 'Model',
+  modelAbout: 'Sonnet is light and explains code well; Opus and Fable weigh more on your plan. Rereading a long session costs the most, whatever the model.',
+  models: ['Sonnet', 'Opus', 'Haiku', 'Fable'],
+  states: { asking: 'Asking', answered: 'Answered', failed: 'Failed' },
+  failures: {
+    signedOut: "The agent isn't signed in. Sign in under Settings › Agent, then try again.",
+    missing: "Couldn't find the claude program. Set its path in Settings › Agent.",
+  },
+};
+
+function askMenuItems(open) {
+  const kinds = Object.values(AskTexts.kinds).map((label) => [label, '']);
+  return [AskTexts.menu, '', { open: Boolean(open), hot: open && open.hot, items: [...kinds, '-', [AskTexts.question, '']] }];
+}
+
+const proseHtml = (text) => esc(text).replace(/`([^`]+)`/g, '<code>$1</code>');
 
 const Texts = {
   welcomeTitle: 'Open a Git repository',
@@ -1756,11 +1815,11 @@ function selectionSize(selection) {
   return selection ? selection.to - selection.from + 1 : 0;
 }
 
-function lineMenuItems({ side, selected = 0, changed = true, notes = false }) {
+function lineMenuItems({ side, selected = 0, changed = true, notes = false, ask }) {
   const { verb, discards } = SideLabels[side];
   const pair = (label) => [[label(verb), ''], discards && [label('Discard'), '']].filter(Boolean);
   const hunk = pair(PartLabels.hunk);
-  const note = notes ? ['-', [NoteTexts.add(selected), '']] : [];
+  const note = notes ? ['-', [NoteTexts.add(selected), ''], askMenuItems(ask)] : [];
   if (selected) return [...pair((action) => PartLabels.lines(action, selected)), '-', ...hunk, ...note];
   return [...(changed ? [...hunk, '-', ...pair(PartLabels.line)] : hunk), ...note];
 }
@@ -2362,7 +2421,7 @@ const C = {
           ? `<div class="diff-line gap">${above > 0 ? foldButtons(above, ...(hx ? ['arrow-down', 'arrow-up'] : ['arrow-up'])) : ''}<span class="scope">${esc(scope)}</span>${buttons}</div>`
           : `<div class="diff-line hunk"><span class="text">${esc(title)}</span>${buttons}</div>${fold(above, 'arrow-up')}`;
       const beside = (note) => {
-        const cell = `<div class="note-cell">${C.ReviewNote(note)}</div>`;
+        const cell = `<div class="note-cell">${note.ask ? C.AgentAnswer(note) : C.ReviewNote(note)}</div>`;
         if (mode !== 'split') return `<div class="note-row">${cell}</div>`;
         const gap = '<div class="note-gap"></div>';
         return `<div class="note-row split">${note.side === 'old' ? cell + gap : gap + cell}</div>`;
@@ -2431,8 +2490,8 @@ const C = {
     return `<div data-c="HunkActions" class="hunk-actions">${discard}${move}</div>`;
   },
 
-  LineMenu({ side, selected = 0, changed = true, left = 0, top = 0, hot, notes = false }) {
-    return C.Menu({ items: lineMenuItems({ side, selected, changed, notes }), left, top, hot, name: 'LineMenu' });
+  LineMenu({ side, selected = 0, changed = true, left = 0, top = 0, hot, notes = false, ask }) {
+    return C.Menu({ items: lineMenuItems({ side, selected, changed, notes, ask }), left, top, hot, name: 'LineMenu' });
   },
 
   FileMenu({ change, side, picked = [], left = 0, top = 0, hot }) {
@@ -2586,10 +2645,53 @@ const C = {
     return `<div data-c="ReviewNote" class="review-note ${state}"><div class="head">${icon('message-square', 'sm')}${where}${chip}<span class="fill"></span>${buttons}</div>${old}<div class="body">${esc(text)}</div>${answer}</div>`;
   },
 
+  AgentAnswer({ from, to = from, ask, question, state = 'answered', origin = { kind: 'session' }, answer = [], ways, shown = 0, thread = [], followUp, reason }) {
+    const where = `<span class="xs mono">${esc(NoteTexts.lines(from, to))}</span>`;
+    const asked = `<span class="asked sm ellipsis">${esc(AskTexts.kinds[ask] || question)}</span>`;
+    const bin = C.Button({ icon: 'trash-2', variant: 'ghost', tooltip: AskTexts.remove });
+    const head = `<div class="head">${icon('message-circle-question', 'sm')}${where}${asked}<span class="fill"></span>${bin}</div>`;
+    const card = (inside) => `<div data-c="AgentAnswer" class="review-note agent-answer ${state}">${head}${inside}</div>`;
+    if (state === 'asking') {
+      return card(`<div class="waiting">${C.NoddingLogo()}<span class="sm muted fill">${esc(AskTexts.asking)}</span>${C.Button({ label: AskTexts.cancel, variant: 'ghost' })}</div>`);
+    }
+    if (state === 'failed') {
+      return card(`<div class="waiting">${icon('circle-alert', 'sm', 'var(--red)')}<span class="sm fill">${esc(reason)}</span>${C.Button({ label: AskTexts.retry })}</div>`);
+    }
+    const source =
+      origin.kind === 'session'
+        ? `<div class="origin xs muted">${esc(AskTexts.origin.session(origin.title))}</div>`
+        : origin.kind === 'excerpt'
+          ? `<div class="origin xs muted"><span class="fill">${esc(AskTexts.origin.excerpt(origin.title))}</span>${C.Button({ label: AskTexts.wholeSession, variant: 'ghost', tooltip: AskTexts.wholeSessionTooltip })}</div>`
+          : `<div class="origin guess xs">${icon('triangle-alert', 'xs')}<span>${esc(AskTexts.origin.code)}</span></div>`;
+    const prose = (parts) => parts.map((part) => (part.code ? `<pre class="code">${esc(part.code.join('\n'))}</pre>` : `<p>${proseHtml(part)}</p>`)).join('');
+    const tab = (label, ix) => `<span class="way${ix === shown ? ' on' : ''}">${esc(label)}</span>`;
+    const way = ways && ways[shown - 1];
+    const changed = way ? way.lines.map(([sign, text]) => `<div class="diff-line ${sign === '-' ? 'deleted' : sign === '+' ? 'added' : ''}"><span class="sign">${sign === '-' ? '−' : sign === '+' ? '+' : ''}</span><span class="text">${highlight(text)}</span></div>`).join('') : '';
+    const chosen = way
+      ? `<p>${proseHtml(way.about)}</p><div class="way-diff">${changed}</div><div class="foot"><span class="xs muted">${esc(AskTexts.untested)}</span><span class="fill"></span>${C.Button({ label: AskTexts.request, icon: 'message-square', tooltip: AskTexts.requestTooltip })}</div>`
+      : '';
+    const choices = ways ? `<div class="ways">${[AskTexts.current, ...ways.map((entry) => entry.name)].map(tab).join('')}</div>${chosen}` : '';
+    const turns = thread.map((turn) => `<div class="turn"><div class="asked-again"><span class="xs muted">${esc(AskTexts.you)}</span><div>${esc(turn.q)}</div></div>${turn.a ? prose(turn.a) : `<div class="waiting">${C.NoddingLogo()}<span class="sm muted fill">${esc(AskTexts.asking)}</span>${C.Button({ label: AskTexts.cancel, variant: 'ghost' })}</div>`}</div>`).join('');
+    const waits = thread.some((turn) => !turn.a);
+    const field = waits
+      ? ''
+      : followUp === undefined
+        ? `<div class="follow-up">${C.Input({ placeholder: AskTexts.followUp })}</div>`
+        : `<div class="follow-up writing">${C.Input({ value: followUp, placeholder: AskTexts.followUp, lines: 2, focused: true })}<div class="foot"><span class="xs muted">${esc(AskTexts.keys)}</span><span class="fill"></span>${C.Button({ label: AskTexts.cancel, variant: 'ghost' })}${C.Button({ label: AskTexts.ask, variant: 'primary', disabled: !followUp })}</div></div>`;
+    return card(`${source}<div class="answer">${prose(answer)}${choices}</div>${turns}${field}`);
+  },
+
   ReviewNoteRow({ note, selected = false }) {
     const handled = note.state === 'handled';
     const place = `${splitPath(note.path)[0]}:${note.from}`;
     const where = `<span class="meta-chip">${esc(note.commit || (note.staged ? NoteTexts.staged : NoteTexts.uncommitted))}</span>`;
+    if (note.ask) {
+      const state = note.state || 'answered';
+      const glyph = state === 'asking' ? NoddingTern : icon('message-circle-question', 'sm', 'var(--muted)');
+      const label = `<div class="fill ellipsis sm">${esc(AskTexts.kinds[note.ask] || note.question)}</div>`;
+      const content = `${glyph}${label}<span class="note-state ${state}">${esc(AskTexts.states[state])}</span><span class="none xs mono muted" title="${esc(note.path)}">${esc(place)}</span>${where}`;
+      return C.ListRow({ content, selected, extraClass: 'note-row', name: 'ReviewNoteRow' });
+    }
     const chip = NoteTexts.states[note.state] ? `<span class="note-state ${note.state}">${esc(NoteTexts.states[note.state])}</span>` : '';
     const content = `${icon(handled ? 'check' : 'message-square', 'sm', 'var(--muted)')}<div class="fill ellipsis sm">${esc(note.text)}</div>${chip}<span class="none xs mono muted" title="${esc(note.path)}">${esc(place)}</span>${where}`;
     return C.ListRow({ content, selected, extraClass: 'note-row', name: 'ReviewNoteRow' });
@@ -3593,7 +3695,7 @@ const C = {
         selection,
         pointed,
         notes,
-        menu: pointed && labels ? C.LineMenu({ side: diff.side, selected: pointed.selected, changed: pointed.changed, left: pointed.left, top: pointed.top, hot: pointed.hot, notes: pointed.notes }) : '',
+        menu: pointed && labels ? C.LineMenu({ side: diff.side, selected: pointed.selected, changed: pointed.changed, left: pointed.left, top: pointed.top, hot: pointed.hot, notes: pointed.notes, ask: pointed.ask }) : '',
         look: { gaps: diff.unity ? 'scope-always' : 'scope', marks: 'bars', sides: textSides(diff), scroll: true, whole: true, hints: diff.hints, find, ...look },
       });
       const whole = look.whole !== false && diff.unchanged && diff.hunks.length;
@@ -4133,7 +4235,7 @@ const C = {
     const badge = waiting ? `<span class="count-badge" title="${esc(counted(waiting, 'connector waits', 'connectors wait'))} for your approval">${thousands(waiting)}</span>` : '';
     const zoomed = zoom === 100 ? '' : `<span class="xs muted">${thousands(zoom)} %</span>`;
     const ready = update ? `<span class="xs update-ready" title="${esc(HostTexts.readyTip(update))}">${esc(update)}</span>` : '';
-    return `<div data-c="SettingsNav" class="settings-nav">${C.SectionHeader({ title: HostTexts.settings })}${row('accounts', HostTexts.accounts, 'user', count)}${row('connectors', HostTexts.connectors, 'plug', badge)}${row('readers', ReaderTexts.readers, 'file-code', readersWaiting ? `<span class="count-badge" title="${esc(counted(readersWaiting, 'reader waits', 'readers wait'))} for your approval">${thousands(readersWaiting)}</span>` : '')}${row('interface', HostTexts.interface, 'monitor', zoomed)}${row('updates', HostTexts.updates, 'download', ready)}</div>`;
+    return `<div data-c="SettingsNav" class="settings-nav">${C.SectionHeader({ title: HostTexts.settings })}${row('accounts', HostTexts.accounts, 'user', count)}${row('connectors', HostTexts.connectors, 'plug', badge)}${row('readers', ReaderTexts.readers, 'file-code', readersWaiting ? `<span class="count-badge" title="${esc(counted(readersWaiting, 'reader waits', 'readers wait'))} for your approval">${thousands(readersWaiting)}</span>` : '')}${row('interface', HostTexts.interface, 'monitor', zoomed)}${row('agent', AskTexts.agent, 'message-circle-question', '')}${row('updates', HostTexts.updates, 'download', ready)}</div>`;
   },
 
   SettingsTab({ page, content, nav = {} }) {
@@ -4197,6 +4299,19 @@ const C = {
   ThemePicker({ theme = 'dark' }) {
     const choice = (key, iconName) => C.Button({ label: HostTexts[key], icon: iconName, size: 'sm', variant: 'ghost', selected: theme === key });
     return `<div data-c="ThemePicker" class="theme-picker">${choice('dark', 'moon')}${choice('light', 'sun')}</div>`;
+  },
+
+  AgentPage({ program = 'C:\\Users\\you\\AppData\\Roaming\\Claude\\claude-code\\2.1.335\\b4d854cb6e07\\claude.exe', chosen = false, model = 'Sonnet', signedIn = true }) {
+    const signed = !program ? [AskTexts.noProgram, 'var(--muted)'] : signedIn ? [AskTexts.signedIn, 'var(--green)'] : [AskTexts.signedOut, 'var(--red)'];
+    const signIn = program && signedIn ? '' : C.Button({ label: AskTexts.signIn, size: 'sm', variant: 'primary', disabled: !program });
+    const accountRow = `<div class="row"><div class="v fill" style="gap:2px"><span class="sm medium">${esc(AskTexts.account)}</span><span class="xs muted">${esc(AskTexts.accountAbout)}</span><span class="xs medium" style="color:${signed[1]}">${esc(signed[0])}</span></div>${C.Button({ label: AskTexts.checkAgain, size: 'sm', variant: 'ghost' })}${signIn}</div>`;
+    const state = program ? (chosen ? AskTexts.chosen(program) : AskTexts.found(program)) : AskTexts.notFound;
+    const about = `<div class="v fill" style="gap:2px"><span class="sm medium">${esc(AskTexts.program)}</span><span class="xs muted">${esc(AskTexts.programAbout)}</span><span class="xs mono${program ? ' muted' : ''}"${program ? '' : ' style="color:var(--red)"'}>${esc(state)}</span></div>`;
+    const find = chosen ? C.Button({ label: AskTexts.findIt, size: 'sm', variant: 'ghost' }) : '';
+    const programRow = `<div class="row">${about}${find}${C.Button({ label: AskTexts.choose, size: 'sm' })}</div>`;
+    const picker = `<div class="theme-picker">${AskTexts.models.map((name) => C.Button({ label: name, size: 'sm', variant: 'ghost', selected: name === model })).join('')}</div>`;
+    const modelRow = `<div class="row"><div class="v fill" style="gap:2px"><span class="sm medium">${esc(AskTexts.model)}</span><span class="xs muted">${esc(AskTexts.modelAbout)}</span></div>${picker}</div>`;
+    return `<div data-c="AgentPage" class="v page">${C.PageHeader({ title: AskTexts.agent, about: AskTexts.agentAbout })}${C.GroupBox({ rows: [programRow, accountRow, modelRow] })}</div>`;
   },
 
   InterfacePage({ zoom = 100, theme = 'dark' }) {

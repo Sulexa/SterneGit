@@ -1,3 +1,4 @@
+pub(crate) mod agent;
 mod bug_report;
 pub(crate) mod connectors;
 mod opening;
@@ -63,6 +64,7 @@ pub(crate) fn run(path: Option<PathBuf>, opening: Opening) {
         readers::install_readers(cx);
         theme::install_theme(cx);
         zoom::install_zoom(cx);
+        agent::install_agent(cx);
         updates::install_updates(cx);
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| SterneGit::new(path, window, cx))

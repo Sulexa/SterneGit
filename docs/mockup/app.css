@@ -2189,6 +2189,32 @@
 .note-state.handled { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
 .note-state.outdated { color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 45%, var(--border)); }
 
+.note-state.failed { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+.note-state.asking,
+.note-state.answered { color: var(--muted); }
+
+.agent-answer > .head > .asked { color: var(--foreground); font-weight: 600; min-width: 0; }
+.agent-answer > .waiting,
+.agent-answer .turn > .waiting { display: flex; align-items: center; gap: 8px; padding: 4px 10px 10px; }
+.agent-answer > .origin { display: flex; align-items: flex-start; gap: 6px; padding: 0 10px 6px; }
+.agent-answer > .origin.guess { color: var(--yellow); }
+.agent-answer > .answer,
+.agent-answer > .turn { display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px; }
+.agent-answer > .turn { padding-top: 8px; border-top: 1px solid var(--border); }
+.agent-answer p { margin: 0; }
+.agent-answer code { color: var(--foreground); padding: 0 3px; border-radius: 3px; background: var(--secondary); font: 12px/16px var(--mono); }
+.agent-answer pre.code { margin: 0; padding: 6px 8px; border-radius: 4px; background: var(--input-background); font: 12px/16px var(--mono); overflow: hidden; }
+.agent-answer .ways { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.agent-answer .ways > .way { padding: 4px 10px; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.agent-answer .ways > .way.on { color: var(--foreground); border-bottom-color: var(--foreground); font-weight: 600; }
+.agent-answer .way-diff { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; font: 12px/18px var(--mono); }
+.agent-answer .way-diff > .diff-line { min-width: 0; height: auto; }
+.agent-answer .way-diff > .diff-line > .text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.agent-answer .answer > .foot { display: flex; align-items: center; gap: 8px; }
+.agent-answer .asked-again { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 4px; background: color-mix(in srgb, var(--secondary) 70%, transparent); }
+.agent-answer > .follow-up { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--border); }
+.agent-answer > .follow-up > .foot { display: flex; align-items: center; gap: 8px; }
+
 .note-count { flex: none; display: inline-flex; align-items: center; gap: 3px; font: 600 11px/14px var(--font); color: var(--muted); }
 
 .review-notes { flex: none; display: flex; flex-direction: column; max-height: 34%; min-height: 0; overflow: hidden; border-top: 1px solid var(--border); }

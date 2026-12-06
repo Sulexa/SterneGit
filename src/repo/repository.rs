@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -22,9 +23,14 @@ use crate::{
         Stash, Tracking, Underway, UpstreamRewritten, Version, WorkingChanges, WorktreeChanges,
         WorktreeStart, changes_elsewhere, short_id,
     },
+    ask::{Asked, Stop},
     review::{self, Draft, Placed, Stamp, Unreadable},
     ui::{Failure, Job, Load, run_in_background},
 };
+
+mod questions;
+
+pub(crate) use questions::QuestionChange;
 
 pub(crate) enum RepositoryEvent {
     HistoryRead,
@@ -138,6 +144,10 @@ pub(crate) struct Repository {
     notes_seen: Stamp,
     notes_read: Job,
     notes_write: Job,
+    questions: Arc<Vec<Asked>>,
+    questions_seen: Stamp,
+    questions_read: Job,
+    answering: HashMap<String, Stop>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +195,10 @@ impl Repository {
             notes_seen: Stamp::default(),
             notes_read: Job::default(),
             notes_write: Job::default(),
+            questions: Arc::default(),
+            questions_seen: Stamp::default(),
+            questions_read: Job::default(),
+            answering: HashMap::new(),
         }
     }
 
@@ -543,6 +557,7 @@ impl Repository {
     pub(crate) fn check_for_changes(&mut self, cx: &mut Context<Self>) {
         self.read_status(StatusCheck::UnlessBusy, cx);
         self.check_notes(cx);
+        self.check_questions(cx);
         if matches!(self.reading, Reading::ChangesOnly(_)) {
             return;
         }

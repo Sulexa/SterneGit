@@ -51,6 +51,7 @@ gpui_kit::assets::icon_assets!(
         ListFilter,
         CircleMinus,
         MessageSquare,
+        MessageCircleQuestionMark,
         FolderGit,
         Monitor,
         Box,

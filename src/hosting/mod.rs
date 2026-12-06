@@ -1,5 +1,6 @@
 mod account_bar;
 mod accounts_page;
+mod agent_page;
 mod clone_dialog;
 mod clone_view;
 mod connectors_page;

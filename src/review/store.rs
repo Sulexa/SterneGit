@@ -3,10 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::note::Notes;
+use serde::{Serialize, de::DeserializeOwned};
 
 const FOLDER: &str = "sternegit";
-const FILE_NAME: &str = "review-notes.json";
 const UNFINISHED: &str = "unfinished";
 const READS_WHILE_SOMEONE_ELSE_WRITES: usize = 4;
 const BETWEEN_READS: std::time::Duration = std::time::Duration::from_millis(150);
@@ -20,21 +19,23 @@ impl Unreadable {
     }
 }
 
-pub(crate) struct NotesFile {
+pub(crate) struct StoredFile<Kept> {
     path: PathBuf,
+    kept: std::marker::PhantomData<Kept>,
 }
 
-impl NotesFile {
-    pub(crate) fn in_git_folder(git_folder: &Path) -> Self {
+impl<Kept: Default + Serialize + DeserializeOwned> StoredFile<Kept> {
+    pub(crate) fn in_git_folder(git_folder: &Path, name: &str) -> Self {
         Self {
-            path: git_folder.join(FOLDER).join(FILE_NAME),
+            path: git_folder.join(FOLDER).join(name),
+            kept: std::marker::PhantomData,
         }
     }
 
-    pub(crate) fn read(&self) -> Result<Notes, Unreadable> {
+    pub(crate) fn read(&self) -> Result<Kept, Unreadable> {
         match std::fs::read(&self.path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| Unreadable::describe(&self.path, error)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Notes::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Kept::default()),
             Err(error) => Err(Unreadable::describe(&self.path, error)),
         }
     }
@@ -43,7 +44,7 @@ impl NotesFile {
         &self.path
     }
 
-    fn read_once_written(&self) -> Result<Notes, Unreadable> {
+    fn read_once_written(&self) -> Result<Kept, Unreadable> {
         let mut read = self.read();
         for _ in 1..READS_WHILE_SOMEONE_ELSE_WRITES {
             if read.is_ok() {
@@ -55,18 +56,18 @@ impl NotesFile {
         read
     }
 
-    pub(crate) fn change(&self, change: impl FnOnce(&mut Notes)) -> Result<Notes, Unreadable> {
-        let mut notes = self.read_once_written()?;
-        change(&mut notes);
-        self.write(&notes).map_err(|error| Unreadable::describe(&self.path, error))?;
-        Ok(notes)
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Kept)) -> Result<Kept, Unreadable> {
+        let mut kept = self.read_once_written()?;
+        change(&mut kept);
+        self.write(&kept).map_err(|error| Unreadable::describe(&self.path, error))?;
+        Ok(kept)
     }
 
-    fn write(&self, notes: &Notes) -> io::Result<()> {
+    fn write(&self, kept: &Kept) -> io::Result<()> {
         if let Some(folder) = self.path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let text = serde_json::to_vec_pretty(notes).map_err(io::Error::other)?;
+        let text = serde_json::to_vec_pretty(kept).map_err(io::Error::other)?;
         let unfinished = self.path.with_extension(UNFINISHED);
         std::fs::write(&unfinished, text)?;
         std::fs::rename(&unfinished, &self.path)
@@ -77,8 +78,18 @@ impl NotesFile {
 mod tests {
     use std::path::PathBuf;
 
-    use super::NotesFile;
+    use super::StoredFile;
     use crate::review::note::{Draft, NoteSide, NotedOn, Notes};
+
+    const FILE_NAME: &str = "review-notes.json";
+
+    struct NotesFile;
+
+    impl NotesFile {
+        fn in_git_folder(folder: &std::path::Path) -> StoredFile<Notes> {
+            StoredFile::in_git_folder(folder, FILE_NAME)
+        }
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("sternegit-notes-{name}-{}", std::process::id()));

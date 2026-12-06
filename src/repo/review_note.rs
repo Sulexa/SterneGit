@@ -20,6 +20,7 @@ use crate::{
 };
 
 const EDITOR_ROWS: usize = 3;
+const FOLLOW_UP_ROWS: usize = 2;
 const WIDEST: f32 = 760.;
 const PLACEHOLDER: &str = "What should change here?";
 const KEYS: &str = "Ctrl+Enter saves · Esc cancels";
@@ -81,7 +82,43 @@ pub(crate) enum NoteEdited {
     Cancelled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Wording {
+    placeholder: &'static str,
+    keys: &'static str,
+    save: &'static str,
+    icon: IconName,
+    rows: usize,
+    framed: bool,
+}
+
+impl Wording {
+    pub(crate) const NOTE: Self = Self {
+        placeholder: PLACEHOLDER,
+        keys: KEYS,
+        save: SAVE,
+        icon: IconName::MessageSquare,
+        rows: EDITOR_ROWS,
+        framed: true,
+    };
+    pub(crate) const QUESTION: Self = Self {
+        placeholder: "What do you want to know about these lines?",
+        keys: "Ctrl+Enter asks · Esc cancels",
+        save: "Ask",
+        icon: IconName::MessageCircleQuestionMark,
+        rows: EDITOR_ROWS,
+        framed: true,
+    };
+    pub(crate) const FOLLOW_UP: Self = Self {
+        placeholder: "Ask a follow-up…",
+        rows: FOLLOW_UP_ROWS,
+        framed: false,
+        ..Self::QUESTION
+    };
+}
+
 pub(crate) struct NoteEditor {
+    wording: Wording,
     lines: (usize, usize),
     text: Entity<TextareaState>,
     _subscription: Subscription,
@@ -90,9 +127,9 @@ pub(crate) struct NoteEditor {
 impl EventEmitter<NoteEdited> for NoteEditor {}
 
 impl NoteEditor {
-    pub(crate) fn new(lines: (usize, usize), written: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(wording: Wording, lines: (usize, usize), written: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx).placeholder(PLACEHOLDER).rows(EDITOR_ROWS);
+            let mut state = TextareaState::new(window, cx).placeholder(wording.placeholder).rows(wording.rows);
             state.set_value(written.to_owned(), window, cx);
             state
         });
@@ -102,6 +139,7 @@ impl NoteEditor {
             }
         });
         Self {
+            wording,
             lines,
             text,
             _subscription: subscription,
@@ -133,9 +171,15 @@ impl Render for NoteEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.written(cx).is_some();
         let theme = cx.theme();
-        let (muted, ring) = (theme.muted_foreground, theme.ring);
+        let (muted, ring, border) = (theme.muted_foreground, theme.ring, theme.border);
         let (from, to) = self.lines;
-        card(ring, cx)
+        let wording = self.wording;
+        let frame = if wording.framed {
+            card(ring, cx).child(head(wording.icon, from, to, muted))
+        } else {
+            v_flex().pt_2().border_t_1().border_color(border)
+        };
+        frame
             .capture_action(cx.listener(|this, enter: &Enter, _, cx| {
                 if enter.secondary {
                     cx.stop_propagation();
@@ -150,14 +194,13 @@ impl Render for NoteEditor {
                 cx.stop_propagation();
                 this.cancel(cx);
             }))
-            .child(head(from, to, muted))
             .child(div().px_2p5().pb_2().child(Textarea::new(&self.text)))
             .child(
                 h_flex()
                     .gap_2()
                     .px_2p5()
                     .pb_2()
-                    .child(div().flex_1().xs_text().text_color(muted).child(KEYS))
+                    .child(div().flex_1().xs_text().text_color(muted).child(wording.keys))
                     .child(
                         Button::new("cancel-note")
                             .ghost()
@@ -169,7 +212,7 @@ impl Render for NoteEditor {
                         Button::new("save-note")
                             .primary()
                             .small()
-                            .label(SAVE)
+                            .label(wording.save)
                             .disabled(!ready)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
@@ -177,7 +220,7 @@ impl Render for NoteEditor {
     }
 }
 
-fn card(border: Hsla, cx: &App) -> gpui_kit::Div {
+pub(crate) fn card(border: Hsla, cx: &App) -> gpui_kit::Div {
     let theme = cx.theme();
     v_flex()
         .max_w(px(WIDEST))
@@ -190,14 +233,14 @@ fn card(border: Hsla, cx: &App) -> gpui_kit::Div {
         .sm_text()
 }
 
-fn head(from: usize, to: usize, muted: Hsla) -> gpui_kit::Div {
+fn head(icon: IconName, from: usize, to: usize, muted: Hsla) -> gpui_kit::Div {
     h_flex()
         .gap_2()
         .min_h(px(30.))
         .pl_2p5()
         .pr_1()
         .text_color(muted)
-        .child(Icon::new(IconName::MessageSquare).small())
+        .child(Icon::new(icon).small())
         .child(div().flex_none().xs_text().child(lines_label(from, to)))
 }
 
@@ -287,7 +330,7 @@ pub(crate) fn note_card(placed: &Placed, on_action: Handler<(String, NoteAction)
     });
     card(input, cx)
         .child(
-            head(placed.from, placed.to, muted)
+            head(IconName::MessageSquare, placed.from, placed.to, muted)
                 .children(state_label(placed).map(|label| state_chip(label, cx)))
                 .child(div().flex_1())
                 .child(buttons),

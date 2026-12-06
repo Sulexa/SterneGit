@@ -19,25 +19,50 @@ impl Placed {
     }
 
     pub(crate) fn in_text(note: Note, text: Option<&str>) -> Self {
-        if note.code.is_empty() {
-            return Self::as_written(note);
+        let now = Followed::in_text(&note.code, (note.from, note.to), text);
+        Self {
+            from: now.from,
+            to: now.to,
+            lines_changed: now.lines_changed,
+            note,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Followed {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) lines_changed: bool,
+}
+
+impl Followed {
+    pub(crate) fn as_written((from, to): (usize, usize)) -> Self {
+        Self {
+            from,
+            to,
+            lines_changed: false,
+        }
+    }
+
+    pub(crate) fn in_text(code: &[String], written: (usize, usize), text: Option<&str>) -> Self {
+        if code.is_empty() {
+            return Self::as_written(written);
+        }
+        let (from, to) = written;
         let lines: Vec<&str> = text.map(|text| text.lines().collect()).unwrap_or_default();
-        let length = note.code.len();
-        if let Some(start) = where_the_code_is(&lines, &note.code, note.from.saturating_sub(1)) {
+        if let Some(start) = where_the_code_is(&lines, code, from.saturating_sub(1)) {
             return Self {
                 from: start + 1,
-                to: start + length,
+                to: start + code.len(),
                 lines_changed: false,
-                note,
             };
         }
         let last = lines.len().max(1);
         Self {
-            from: note.from.clamp(1, last),
-            to: note.to.clamp(1, last),
+            from: from.clamp(1, last),
+            to: to.clamp(1, last),
             lines_changed: true,
-            note,
         }
     }
 }

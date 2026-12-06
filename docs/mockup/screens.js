@@ -288,6 +288,48 @@ const Screens = (() => {
     });
   const openNotes = [fileNote('caller'), fileNote('binary')];
 
+  const writingSession = { kind: 'session', title: 'Show conflicted files in the changes list' };
+  const longSession = { kind: 'excerpt', title: 'Show conflicted files in the changes list' };
+  const asked = (name, kind, extra = {}) => ({ path: fileDiff.change.path, ...noteAnchors[name], ask: kind, origin: writingSession, ...extra });
+  const answers = {
+    explain: [
+      'A conflicted file has no single diff: git holds three versions of it. These lines stop `file_patch` before it builds the `git diff` arguments and hand the file to `conflicted`, which reads it from the working folder with its markers.',
+      'Without them, `git diff` would print a combined diff (`@@@`) that the patch parser does not read.',
+    ],
+    why: [
+      'The first version made this check in `patch_view`. `file_patch` is also called by the commit panel and by the stash view, and each one would have needed the same check, so it moved here.',
+      'Set aside: a `FilePatch::Combined` variant that parses the combined diff. It shows both sides, but it needs a second parser and a third column in the comparison.',
+    ],
+    ways: ['Two other ways to write these lines. Both keep the behaviour; they differ in who knows about conflicts.'],
+    followUp: ['Yes: `Repo::conflicted` only reads the file, so a stash or a commit never reaches it. The early return costs one comparison per file.'],
+  };
+  const otherWays = [
+    {
+      name: 'Check in the caller',
+      about: '`file_patch` stays a plain wrapper around `git diff`; `patch_view` decides. Simpler here, but the commit panel and the stash view must repeat the check.',
+      lines: [
+        ['-', '        if change.kind == ChangeKind::Conflicted {'],
+        ['-', '            return self.conflicted(change);'],
+        ['-', '        }'],
+        [' ', '        let args = diff_args(change, side)?;'],
+      ],
+    },
+    {
+      name: 'Match on the kind',
+      about: 'One `match` picks the reader for every kind, so a new kind cannot be forgotten: the compiler asks for its arm.',
+      lines: [
+        ['-', '        if change.kind == ChangeKind::Conflicted {'],
+        ['-', '            return self.conflicted(change);'],
+        ['-', '        }'],
+        ['+', '        match change.kind {'],
+        ['+', '            ChangeKind::Conflicted => return self.conflicted(change),'],
+        ['+', '            _ => {}'],
+        ['+', '        }'],
+      ],
+    },
+  ];
+  const askScreen = (note, { more = [], light = false, pointed, selection } = {}) => noteScreen({ shown: note ? [note, ...more] : more, list: note ? [note, ...more, commandNote] : [commandNote], light, pointed, selection });
+
   return [
     {
       id: 'welcome',
@@ -1029,7 +1071,7 @@ const Screens = (() => {
       {
         id: 'review-note-menu',
         title: 'Review notes — add a note',
-        about: "Reviewing code an agent wrote ends in remarks to send back. A right-click on a line of any text comparison ends with Add a note…; inside a selection on one side it reads Add a note on 3 lines… and the note covers them. It is there for uncommitted changes, staged ones, a commit, several picked commits and a pull request: on the last three the menu holds nothing else. A hunk header offers no note.",
+        about: "Reviewing code an agent wrote ends in remarks to send back. A right-click on a line of any text comparison offers Add a note…; inside a selection on one side it reads Add a note on 3 lines… and the note covers them. It is there for uncommitted changes, staged ones, a commit, several picked commits and a pull request: on the last three the menu holds only the note and Ask the agent. A hunk header offers no note.",
         source: 'src/repo/file_diff_panel/notes.rs',
         render: () => noteScreen({ pointed: { hunk: 1, line: 3, left: 132, top: 12, hot: NoteTexts.add(0), notes: true } }),
       },
@@ -1090,6 +1132,69 @@ const Screens = (() => {
               right: C.CommitPanel({ commit: history.commits[selected], details: commitDetails, open: commitFileDiff.change.path, notes: { list: [...openNotes, commandNote, panelNote], selected: 3 } }),
             }),
           }),
+      },
+      {
+        id: 'ask-menu',
+        title: 'Ask the agent — the menu',
+        about: "Code an agent wrote is not always easy to read. Under Add a note…, Ask the agent holds three ready questions about the pointed line, or about the selected lines: Explain says what the code does, step by step; Why this way? gives the reason for the choice and what was set aside; Other ways to write it proposes other versions. Ask a question… opens a field for your own. It is there wherever a note can be written, once the claude program is found and signed in (Settings › Agent); until then the menu ends with the note.",
+        source: 'src/repo/file_diff_panel/notes.rs',
+        render: () => askScreen(null, { selection: { hunk: 0, from: 3, to: 5 }, pointed: { hunk: 0, line: 4, selected: 3, left: 8, top: 12, notes: true, ask: { hot: AskTexts.kinds.why } } }),
+      },
+      {
+        id: 'ask-waiting',
+        title: 'Ask the agent — asking',
+        about: "The question opens a card under its lines at once, and the tern nods while the answer is written. SterneGit looks through the agent sessions of this repository for the one that wrote these lines: the latest session that wrote the lines themselves, else the latest that wrote to the file; for a commit, the session that named the commit first among those that wrote to the file. It asks a copy of that session, so the answer comes from what the agent knew when it wrote the code, and the session itself is left as it was, even while it is still open. The copy can read files and nothing else: it cannot change code or run a command. When a session only wrote to the file, and not these very lines, the answer still comes from it, and the card says the lines may not be its own. Cancel stops it and drops the question. The question also shows in Review notes; it is kept in its own file, so /review-notes never reads it.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'why', { state: 'asking' })),
+      },
+      {
+        id: 'ask-why',
+        title: 'Ask the agent — why this way?',
+        about: "The answer names the session it comes from. It gives the reason for the choice and what the agent set aside while writing, and says so when it remembers no reason. A click on Ask a follow-up… opens a field; the follow-up is sent with the questions and answers above it, and is answered in the language it is typed in. Follow-ups and their answers stack under the first answer. The bin removes the card and its question from the list. Answers are kept beside the review notes, in the repository's git folder, never committed.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'why', { answer: answers.why, thread: [{ q: 'Does the early return cost anything for stashes and commits?', a: answers.followUp }] })),
+      },
+      {
+        id: 'ask-explain',
+        title: 'Ask the agent — explain, with a follow-up being written',
+        about: "Explain says what the lines do and what would happen without them. Here a follow-up is being typed: Ctrl+Enter or Ask sends it, Esc leaves the field.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'explain', { answer: answers.explain, followUp: 'Where is the combined diff parsed today?' })),
+      },
+      {
+        id: 'ask-other-ways',
+        title: 'Ask the agent — other ways to write it',
+        about: "Other ways come as tabs: Current, then each proposal by name. A proposal shows what it trades and its code as a change against the current lines. The code is written for the answer only: nothing is compiled or tested, and nothing in the working folder changes. Ask for this one adds a review note on the same lines that asks for that version, so the agent makes the change with the next /review-notes.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'ways', { answer: answers.ways, ways: otherWays, shown: 2 })),
+      },
+      {
+        id: 'ask-other-ways-light',
+        title: 'Ask the agent — other ways, light theme',
+        about: 'The same answer in the light theme.',
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'ways', { answer: answers.ways, ways: otherWays, shown: 2 }), { light: true }),
+      },
+      {
+        id: 'ask-no-session',
+        title: 'Ask the agent — no session found',
+        about: "No stored session wrote these lines: a person wrote them, the session was deleted, or it ran on another computer. A new session answers from the code and the history, and the card says so, because its reasons are then a reading of the code, not a memory.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('binary', 'question', { question: 'Can this fail on a file that is not UTF-8?', origin: { kind: 'code' }, answer: ['Yes. `read_to_string` returns an error on bytes that are not UTF-8, and `?` passes it up, so the comparison shows Couldn’t compare this file. A conflicted binary file is the usual case.'] })),
+      },
+      {
+        id: 'ask-excerpt',
+        title: 'Ask the agent — a session that was summarised since',
+        about: "A long session is summarised to make room, and a copy of it then holds only that summary. When the session wrote these lines before its last summary, SterneGit takes an excerpt of the session file instead: what the user asked, what the agent said and what it wrote to this file, in the turns that touched the file. A new session answers from that excerpt, and the card says so. The excerpt holds less than a memory: the agent's own reasoning is not written in a session file, so the answer may say that no reason was recorded. Ask the whole session asks the copy after all. A session of any length that was not summarised since is always copied whole.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'why', { origin: longSession, answer: ['The session moved this check from `patch_view` into `file_patch` in a second pass, after the commit panel showed a conflicted file as a plain diff. It gives no reason beyond that, and names no other solution.'] })),
+      },
+      {
+        id: 'ask-failed',
+        title: 'Ask the agent — could not ask',
+        about: "The menu only shows while the claude program is found and signed in, so this is rare: the sign-in ran out, or the program was removed, between the last look and the question. The card says what to do and keeps the question; Try again asks it again.",
+        source: 'src/repo/agent_answer.rs',
+        render: () => askScreen(asked('caller', 'explain', { state: 'failed', reason: AskTexts.failures.signedOut })),
       },
     ])(),
     {
@@ -2178,6 +2283,27 @@ const Screens = (() => {
           about: 'The same page at 125 %: everything is a quarter bigger, so less fits in the window. Beside Interface, the nav shows the zoom whenever it is not 100 %.',
           source: 'src/hosting/interface_page.rs',
           render: () => settings('interface', C.InterfacePage({ zoom: 125 }), '', 125),
+        },
+        {
+          id: 'settings-agent',
+          title: 'Settings — Agent',
+          about: "Ask the agent needs the claude program, signed in to a Claude account on this computer; until both are true, the Ask the agent menu is not shown in comparisons. SterneGit looks for the program on the PATH, then in the folder where the Claude desktop app keeps its own copy, and shows what it found; Choose… points at another one, and Find it for me goes back to looking. Claude account says whether that program is signed in. Model picks which model answers: Sonnet unless you choose another.",
+          source: 'src/hosting/agent_page.rs',
+          render: () => settings('agent', C.AgentPage({})),
+        },
+        {
+          id: 'settings-agent-missing',
+          title: 'Settings — Agent, program not found',
+          about: 'No claude program on this computer: the page says so in red, and a question in a comparison fails with the same reason.',
+          source: 'src/hosting/agent_page.rs',
+          render: () => settings('agent', C.AgentPage({ program: '' })),
+        },
+        {
+          id: 'settings-agent-signed-out',
+          title: 'Settings — Agent, not signed in',
+          about: "The program is there but has no account. Sign in opens a terminal running claude auth login, which opens the Claude sign-in page in the browser; SterneGit only waits, looking every two seconds for up to five minutes, and the line turns to Signed in once it is done. Check again looks at once, for a sign-in made elsewhere. The desktop app's own sign-in does not count: the program keeps its own.",
+          source: 'src/hosting/agent_page.rs',
+          render: () => settings('agent', C.AgentPage({ signedIn: false })),
         },
         {
           id: 'settings-updates',

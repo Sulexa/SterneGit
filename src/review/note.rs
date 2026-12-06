@@ -57,7 +57,34 @@ impl NotedOn {
         }
     }
 
-    fn written(&self) -> (String, Option<String>) {
+    pub(crate) fn read(on: &str, worktree: Option<&str>) -> Self {
+        let worktree = worktree.unwrap_or_default().to_owned();
+        match on {
+            UNCOMMITTED => Self::Working { worktree, staged: false },
+            STAGED => Self::Working { worktree, staged: true },
+            commit => Self::Commit(commit.to_owned()),
+        }
+    }
+
+    pub(crate) fn is_same_comparison(&self, shown: &NotedOn) -> bool {
+        match (self, shown) {
+            (Self::Commit(noted), Self::Commit(shown)) => noted == shown,
+            (
+                Self::Working { worktree: noted, staged: noted_staged },
+                Self::Working { worktree: shown, staged: shown_staged },
+            ) => noted_staged == shown_staged && same_folder(noted, shown),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn is_in_worktree(&self, worktree: &Path) -> bool {
+        match self {
+            Self::Working { worktree: noted, .. } => same_folder(noted, &folder_text(worktree)),
+            Self::Commit(_) => false,
+        }
+    }
+
+    pub(crate) fn written(&self) -> (String, Option<String>) {
         match self {
             Self::Working { worktree, staged: false } => (UNCOMMITTED.to_owned(), Some(worktree.clone())),
             Self::Working { worktree, staged: true } => (STAGED.to_owned(), Some(worktree.clone())),
@@ -96,30 +123,15 @@ pub(crate) struct Note {
 
 impl Note {
     pub(crate) fn noted_on(&self) -> NotedOn {
-        let worktree = self.worktree.clone().unwrap_or_default();
-        match self.on.as_str() {
-            UNCOMMITTED => NotedOn::Working { worktree, staged: false },
-            STAGED => NotedOn::Working { worktree, staged: true },
-            commit => NotedOn::Commit(commit.to_owned()),
-        }
+        NotedOn::read(&self.on, self.worktree.as_deref())
     }
 
     pub(crate) fn is_on(&self, shown: &NotedOn) -> bool {
-        match (self.noted_on(), shown) {
-            (NotedOn::Commit(noted), NotedOn::Commit(shown)) => noted == *shown,
-            (
-                NotedOn::Working { worktree: noted, staged: noted_staged },
-                NotedOn::Working { worktree: shown, staged: shown_staged },
-            ) => noted_staged == *shown_staged && same_folder(&noted, shown),
-            _ => false,
-        }
+        self.noted_on().is_same_comparison(shown)
     }
 
     pub(crate) fn is_in_worktree(&self, worktree: &Path) -> bool {
-        match self.noted_on() {
-            NotedOn::Working { worktree: noted, .. } => same_folder(&noted, &folder_text(worktree)),
-            NotedOn::Commit(_) => false,
-        }
+        self.noted_on().is_in_worktree(worktree)
     }
 
     pub(crate) fn commit(&self) -> Option<String> {

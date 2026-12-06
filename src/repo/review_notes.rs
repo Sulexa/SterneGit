@@ -14,10 +14,14 @@ use gpui_kit::{
     px,
 };
 
-use super::review_note::{state_chip, state_label};
+use super::{
+    agent_answer::{STATE_ASKING, STATE_FAILED, asked_label, state_of},
+    review_note::{state_chip, state_label},
+};
 use crate::{
+    ask::Asked,
     review::{NoteState, Placed},
-    ui::{Handler, Look as _, SectionHeader, counted, file_name, list_row, side_tag, thousands},
+    ui::{Handler, Look as _, SectionHeader, counted, file_name, list_row, nodding_logo, side_tag, thousands},
 };
 
 const TITLE: &str = "Review notes";
@@ -56,18 +60,49 @@ fn noted_on(placed: &Placed) -> String {
     }
 }
 
+fn asked_on(asked: &Asked) -> String {
+    match asked.question.commit() {
+        Some(commit) => commit.chars().take(SHORT_ID_LENGTH).collect(),
+        None if asked.question.is_staged() => STAGED.to_owned(),
+        None => UNCOMMITTED.to_owned(),
+    }
+}
+
+fn question_state_chip(label: &'static str, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let color = if label == STATE_FAILED { theme.red } else { theme.muted_foreground };
+    div()
+        .flex_none()
+        .px_1()
+        .border_1()
+        .border_color(color.opacity(0.45))
+        .rounded_sm()
+        .text_color(color)
+        .text_size(px(10.))
+        .line_height(px(14.))
+        .font_semibold()
+        .child(label)
+        .into_any_element()
+}
+
 fn waiting(handled: usize) -> String {
     format!("{handled} handled, waiting for you")
 }
 
+pub(crate) struct Questions<'a> {
+    pub(crate) asked: &'a [Asked],
+    pub(crate) is_answering: &'a dyn Fn(&str) -> bool,
+}
+
 pub(crate) fn review_notes(
     notes: &[Placed],
+    questions: Questions<'_>,
     problem: Option<&SharedString>,
     on_open: Handler<String>,
     on_copy: Handler<()>,
     cx: &App,
 ) -> Option<AnyElement> {
-    if notes.is_empty() && problem.is_none() {
+    if notes.is_empty() && questions.asked.is_empty() && problem.is_none() {
         return None;
     }
     let theme = cx.theme();
@@ -131,6 +166,46 @@ pub(crate) fn review_notes(
             )
             .on_click(move |_, window, cx| on_open(&id, window, cx))
     });
+    let question_rows = questions.asked.iter().map(|asked| {
+        let question = &asked.question;
+        let id = question.id.clone();
+        let on_open = on_open.clone();
+        let state = state_of(asked, (questions.is_answering)(&id));
+        let place = format!("{}:{}", file_name(&question.file), asked.from);
+        list_row(SharedString::from(format!("question-{id}")), false)
+            .pl_3()
+            .pr_3()
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_2()
+                    .map(|this| {
+                        if state == STATE_ASKING {
+                            this.child(nodding_logo())
+                        } else {
+                            this.child(Icon::new(IconName::MessageCircleQuestionMark).small().text_color(muted))
+                        }
+                    })
+                    .child(div().flex_1().min_w_0().truncate().sm_text().child(asked_label(asked)))
+                    .child(question_state_chip(state, cx))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(mono.clone())
+                            .xs_text()
+                            .text_color(muted)
+                            .child(SharedString::from(place)),
+                    )
+                    .child(side_tag(
+                        SharedString::from(format!("question-on-{id}")),
+                        &asked_on(asked),
+                        SharedString::from(question.file.clone()),
+                        cx,
+                    )),
+            )
+            .on_click(move |_, window, cx| on_open(&id, window, cx))
+    });
     let hint = h_flex()
         .flex_none()
         .items_start()
@@ -158,7 +233,7 @@ pub(crate) fn review_notes(
             .max_h(gpui_kit::relative(TALLEST))
             .border_t_1()
             .border_color(border)
-            .child(SectionHeader::new(format!("{TITLE} ({})", thousands(notes.len()))).action(action))
+            .child(SectionHeader::new(format!("{TITLE} ({})", thousands(notes.len() + questions.asked.len()))).action(action))
             .when_some(problem, |this, problem| {
                 this.child(
                     v_flex()
@@ -176,7 +251,8 @@ pub(crate) fn review_notes(
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(rows),
+                    .children(rows)
+                    .children(question_rows),
             )
             .when(!notes.is_empty(), |this| this.child(hint))
             .into_any_element(),

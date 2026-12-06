@@ -83,7 +83,7 @@ const FIND_IN_FILE: &str = "Find in this file";
 
 mod notes;
 
-use notes::{Writing, note_menu_item};
+use notes::{Writing, note_menu};
 
 pub(crate) enum FileDiffEvent {
     Close,
@@ -256,6 +256,7 @@ pub(crate) struct FileDiffPanel {
     find_events: Option<Subscription>,
     writing: Option<Writing>,
     revealing: Option<String>,
+    ways_shown: std::collections::HashMap<String, usize>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -313,6 +314,7 @@ impl FileDiffPanel {
             find_events: None,
             writing: None,
             revealing: None,
+            ways_shown: std::collections::HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -1933,7 +1935,7 @@ impl FileDiffPanel {
                 }
             }))
             .child(diff)
-            .context_menu(move |menu, _, cx| {
+            .context_menu(move |menu, window, cx| {
                 let Some(shown) = panel.upgrade() else {
                     return menu;
                 };
@@ -1944,8 +1946,8 @@ impl FileDiffPanel {
                     None => menu,
                 };
                 match shown.read(cx).lines_to_note(at, cx) {
-                    Some(lines) if offered => menu.separator().item(note_menu_item(panel.clone(), lines)),
-                    Some(lines) => menu.item(note_menu_item(panel.clone(), lines)),
+                    Some(lines) if offered => note_menu(menu.separator(), panel.clone(), lines, window, cx),
+                    Some(lines) => note_menu(menu, panel.clone(), lines, window, cx),
                     None => menu,
                 }
             })

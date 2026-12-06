@@ -3,6 +3,7 @@
 mod accounts;
 mod actions;
 mod app;
+mod ask;
 mod assets;
 mod cli;
 mod connect;
