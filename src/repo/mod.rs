@@ -36,6 +36,8 @@ mod ref_menus;
 mod ref_tree;
 mod refs_list;
 mod repository;
+mod review_note;
+mod review_notes;
 mod saved_folds;
 mod several_refs;
 mod squash_dialog;
@@ -60,7 +62,7 @@ use gix::ObjectId;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollStrategy,
-    SharedString, Subscription, Task, UniformListScrollHandle, Window,
+    SharedString, Styled as _, Subscription, Task, UniformListScrollHandle, Window,
     component::{
         WindowExt as _,
         button::Button,
@@ -88,9 +90,10 @@ use crate::{
         AccountQuestion, Fix, SignInStart, account_bar, account_question, open_publish,
         open_sign_in,
     },
+    review::{self, NoteState, Placed},
     ui::{
         self, Failure, FileView, Folded, Handler, Look as _, Notice, Pick, Picked, PickedFor,
-        handler, run_in_background, thousands,
+        counted, handler, run_in_background, thousands,
     },
 };
 use behind_dialog::{open_behind_dialog, open_rewritten_dialog};
@@ -854,6 +857,7 @@ impl RepoView {
             return;
         };
         let repository = elsewhere.working.repository.clone();
+        repository.update(cx, |repository, cx| repository.check_notes(cx));
         let read = repository.read(cx);
         let (Some(repo), Some(changes)) = (read.repo().cloned(), read.changes().cloned()) else {
             return;
@@ -2129,14 +2133,77 @@ impl RepoView {
                     .size(rem * 30.)
                     .size_range(rem * 22. ..rem * 90.)
                     .child(
-                        div()
+                        v_flex()
                             .pane()
-                            .track_focus(&self.files_focus)
-                            .key_context(FILES_CONTEXT)
-                            .child(self.files_panel(cx)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .track_focus(&self.files_focus)
+                                    .key_context(FILES_CONTEXT)
+                                    .child(self.files_panel(cx)),
+                            )
+                            .children(self.review_notes(cx)),
                     ),
             )
             .into_any_element()
+    }
+
+    fn review_notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let repository = self.working().repository.read(cx);
+        let notes = repository.notes().clone();
+        let problem = repository.notes_problem().cloned();
+        review_notes::review_notes(
+            &notes,
+            problem.as_ref(),
+            handler(cx.listener(|this, id: &String, window, cx| this.open_note(id, window, cx))),
+            handler(cx.listener(|this, _: &(), window, cx| this.copy_notes(window, cx))),
+            cx,
+        )
+    }
+
+    fn copy_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<Placed> = self
+            .working()
+            .repository
+            .read(cx)
+            .notes()
+            .iter()
+            .filter(|placed| placed.note.state == NoteState::Open)
+            .cloned()
+            .collect();
+        cx.write_to_clipboard(ClipboardItem::new_string(review::as_markdown(&open)));
+        window.push_notification(SharedString::from(format!("{} copied", counted(open.len(), "open note", "open notes"))), cx);
+    }
+
+    fn open_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let repository = self.working().repository.read(cx);
+        let Some(placed) = repository.notes().iter().find(|placed| placed.note.id == id).cloned() else {
+            return;
+        };
+        let note = &placed.note;
+        match note.commit().and_then(|commit| ObjectId::from_hex(commit.as_bytes()).ok()) {
+            Some(commit) => {
+                let shown = self.file_diff.read(cx).shows_commit_file(commit, &SharedString::from(note.file.clone()));
+                if !shown {
+                    self.show_commit(commit, cx);
+                }
+            }
+            None if note.commit().is_some() => return,
+            None => {
+                let side = if note.is_staged() { Side::Staged } else { Side::Unstaged };
+                let Some(change) = repository.changes().and_then(|changes| changes.find(side, &note.file)).cloned() else {
+                    return;
+                };
+                if !matches!(self.target, Target::WorkingTree { .. } | Target::Worktree { .. }) {
+                    self.select_working_tree(cx);
+                }
+                self.open_working_file(side, change, cx);
+                self.focus_files(window, cx);
+            }
+        }
+        self.file_diff.update(cx, |panel, cx| panel.reveal_note(id, cx));
     }
 
     fn files_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2277,6 +2344,7 @@ impl RepoView {
         )
         .header(header)
         .root(repository.repo().map(|repo| Arc::from(repo.location())))
+        .noted(repository.notes().clone())
         .underway(repository.underway().is_some())
         .picked(working.picked.current(open.as_ref()))
         .open(open)

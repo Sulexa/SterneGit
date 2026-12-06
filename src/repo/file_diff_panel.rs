@@ -81,6 +81,10 @@ const ROWS_ABOVE_A_CHANGE: usize = 8;
 const SIDES_HEIGHT: f32 = 32.;
 const FIND_IN_FILE: &str = "Find in this file";
 
+mod notes;
+
+use notes::{Writing, note_menu_item};
+
 pub(crate) enum FileDiffEvent {
     Close,
     WholeWindow,
@@ -250,6 +254,8 @@ pub(crate) struct FileDiffPanel {
     find: Option<Entity<FindBar>>,
     finding: bool,
     find_events: Option<Subscription>,
+    writing: Option<Writing>,
+    revealing: Option<String>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -305,6 +311,8 @@ impl FileDiffPanel {
             find: None,
             finding: false,
             find_events: None,
+            writing: None,
+            revealing: None,
             _subscriptions: subscriptions,
         }
     }
@@ -637,6 +645,7 @@ impl FileDiffPanel {
                     if !reload {
                         this.jump_to_change(0, cx);
                     }
+                    this.reveal_pending_note(cx);
                     this.redraw_after_measuring.files_changed();
                     stats
                 });
@@ -1169,6 +1178,7 @@ impl FileDiffPanel {
         });
         self.redraw_after_measuring.files_changed();
         self.patch = Load::Ready(stats);
+        self.reveal_pending_note(cx);
         self.parts = None;
         if !same {
             self.stepped = None;
@@ -1185,6 +1195,7 @@ impl FileDiffPanel {
             }
             self.leave_media(cx);
             self.leave_merge();
+            self.forget_note_being_written();
             self.unity_text = None;
             self.parts = None;
             self.pressed = None;
@@ -1896,13 +1907,10 @@ impl FileDiffPanel {
             })
             .change_indicator(DiffChangeIndicator::Bars)
             .border_0();
-        let Some(actions) = actions else {
-            return diff.into_any_element();
-        };
+        let diff = self.with_notes(diff, cx);
         let panel = cx.entity().downgrade();
         let on_line = panel.clone();
         let on_hunk = panel.clone();
-        let buttons = actions.clone();
         let diff = diff
             .hover_highlight(DiffHoverHighlight::Line)
             .on_line_secondary_press(move |position, _, cx| {
@@ -1911,8 +1919,11 @@ impl FileDiffPanel {
             })
             .on_hunk_secondary_press(move |_, hunk, _, cx| {
                 let _ = on_hunk.update(cx, |this, _| this.pressed = Some(Pressed::Hunk(hunk)));
-            })
-            .render_hunk_suffix(move |_, hunk, _, _| buttons.buttons(hunk));
+            });
+        let diff = match actions.clone() {
+            Some(buttons) => diff.render_hunk_suffix(move |_, hunk, _, _| buttons.buttons(hunk)),
+            None => diff,
+        };
         div()
             .id("working-diff")
             .size_full()
@@ -1923,8 +1934,20 @@ impl FileDiffPanel {
             }))
             .child(diff)
             .context_menu(move |menu, _, cx| {
-                let at = panel.upgrade().and_then(|panel| panel.read(cx).pressed);
-                actions.menu(menu, at)
+                let Some(shown) = panel.upgrade() else {
+                    return menu;
+                };
+                let at = shown.read(cx).pressed;
+                let offered = actions.as_ref().is_some_and(|actions| actions.offers(at));
+                let menu = match &actions {
+                    Some(actions) => actions.menu(menu, at),
+                    None => menu,
+                };
+                match shown.read(cx).lines_to_note(at, cx) {
+                    Some(lines) if offered => menu.separator().item(note_menu_item(panel.clone(), lines)),
+                    Some(lines) => menu.item(note_menu_item(panel.clone(), lines)),
+                    None => menu,
+                }
             })
             .into_any_element()
     }

@@ -468,6 +468,33 @@ const FindTexts = {
   where: { description: 'in the description', email: 'in the email', id: 'in the full id' },
 };
 
+const NoteTexts = {
+  title: 'Review notes',
+  add: (lines) => (lines > 1 ? `Add a note on ${lines} lines…` : 'Add a note…'),
+  lines: (from, to) => (to > from ? `Lines ${from}–${to}` : `Line ${from}`),
+  placeholder: 'What should change here?',
+  keys: 'Ctrl+Enter saves · Esc cancels',
+  save: 'Save note',
+  cancel: 'Cancel',
+  edit: 'Edit',
+  remove: 'Delete this note',
+  reopen: 'Reopen',
+  reopenTooltip: 'Not good enough: the note is open again, with the reply kept under it',
+  close: 'Close note',
+  closeTooltip: 'The change answers the note: it leaves the comparison and the list',
+  reply: 'Reply',
+  was: 'Written on',
+  states: { handled: 'Handled', outdated: 'Lines changed' },
+  uncommitted: 'Uncommitted',
+  staged: 'Staged',
+  copy: 'Copy',
+  copyTooltip: 'Copy the open notes as Markdown',
+  command: '/review-notes',
+  hint: ['Type ', ' in your agent session: it reads the open notes, makes the changes and answers each one.'],
+  waiting: (count) => `${count} handled, waiting for you`,
+  count: (count) => `${counted(count, 'review note', 'review notes')} in this file`,
+};
+
 const Texts = {
   welcomeTitle: 'Open a Git repository',
   welcomeDescription: 'SterneGit reads history straight from the repository on disk. Each repository opens in its own tab.',
@@ -1729,12 +1756,13 @@ function selectionSize(selection) {
   return selection ? selection.to - selection.from + 1 : 0;
 }
 
-function lineMenuItems({ side, selected = 0, changed = true }) {
+function lineMenuItems({ side, selected = 0, changed = true, notes = false }) {
   const { verb, discards } = SideLabels[side];
   const pair = (label) => [[label(verb), ''], discards && [label('Discard'), '']].filter(Boolean);
   const hunk = pair(PartLabels.hunk);
-  if (selected) return [...pair((action) => PartLabels.lines(action, selected)), '-', ...hunk];
-  return changed ? [...hunk, '-', ...pair(PartLabels.line)] : hunk;
+  const note = notes ? ['-', [NoteTexts.add(selected), '']] : [];
+  if (selected) return [...pair((action) => PartLabels.lines(action, selected)), '-', ...hunk, ...note];
+  return [...(changed ? [...hunk, '-', ...pair(PartLabels.line)] : hunk), ...note];
 }
 
 const menuGroups = (groups) => groups.map((group) => group.filter(Boolean)).filter((group) => group.length).flatMap((group, ix) => (ix ? ['-', ...group] : group));
@@ -2289,7 +2317,7 @@ const C = {
     return `<div data-c="HeadJump" data-base="Button" class="head-jump ${where}" title="${esc(HeadTexts.jumpTooltip)}">${icon(where === 'below' ? 'arrow-down' : 'arrow-up', 'sm')}<span class="sm">${esc(HeadTexts.jump(name, rows, where))}</span></div>`;
   },
 
-  DiffView({ files, mode = 'unified', header = true, actions, selection, pointed, menu = '', words = true, look = {} }) {
+  DiffView({ files, mode = 'unified', header = true, actions, selection, pointed, menu = '', words = true, look = {}, notes = [] }) {
     const bars = look.marks === 'bars';
     const foldButtons = (count, ...arrows) => {
       const partial = count > FoldLimit;
@@ -2333,10 +2361,17 @@ const C = {
         : look.gaps === 'scope' || look.gaps === 'scope-always'
           ? `<div class="diff-line gap">${above > 0 ? foldButtons(above, ...(hx ? ['arrow-down', 'arrow-up'] : ['arrow-up'])) : ''}<span class="scope">${esc(scope)}</span>${buttons}</div>`
           : `<div class="diff-line hunk"><span class="text">${esc(title)}</span>${buttons}</div>${fold(above, 'arrow-up')}`;
+      const beside = (note) => {
+        const cell = `<div class="note-cell">${C.ReviewNote(note)}</div>`;
+        if (mode !== 'split') return `<div class="note-row">${cell}</div>`;
+        const gap = '<div class="note-gap"></div>';
+        return `<div class="note-row split">${note.side === 'old' ? cell + gap : gap + cell}</div>`;
+      };
+      const noted = (...entries) => (own ? notes : []).filter((note) => note.hunk === hx && entries.includes(h.lines[note.line])).map(beside).join('');
       if (mode === 'split') {
-        return top + pairLines(h.lines).map(([left, right]) => `<div class="diff-split-row">${line(left, 'old', marks)}${line(right, 'new', marks)}</div>`).join('');
+        return top + pairLines(h.lines).map(([left, right]) => `<div class="diff-split-row">${line(left, 'old', marks)}${line(right, 'new', marks)}</div>${noted(left, right)}`).join('');
       }
-      return top + h.lines.map((entry) => line(entry, 'both', marks)).join('');
+      return top + h.lines.map((entry) => line(entry, 'both', marks) + noted(entry)).join('');
     };
     const sidesRow = () => {
       if (!look.sides) return '';
@@ -2396,8 +2431,8 @@ const C = {
     return `<div data-c="HunkActions" class="hunk-actions">${discard}${move}</div>`;
   },
 
-  LineMenu({ side, selected = 0, changed = true, left = 0, top = 0, hot }) {
-    return C.Menu({ items: lineMenuItems({ side, selected, changed }), left, top, hot, name: 'LineMenu' });
+  LineMenu({ side, selected = 0, changed = true, left = 0, top = 0, hot, notes = false }) {
+    return C.Menu({ items: lineMenuItems({ side, selected, changed, notes }), left, top, hot, name: 'LineMenu' });
   },
 
   FileMenu({ change, side, picked = [], left = 0, top = 0, hot }) {
@@ -2420,7 +2455,7 @@ const C = {
     return C.ListRow({ content, extraClass: `folder-row${hot ? ' hot' : ''}`, name: 'FolderRow' });
   },
 
-  CommitPanel({ commit, details, state = 'ready', reason = '', open, view = 'list', collapsed, pointed, pointing = false, edit }) {
+  CommitPanel({ commit, details, state = 'ready', reason = '', open, view = 'list', collapsed, pointed, pointing = false, edit, notes }) {
     if (!commit || state === 'none') return `<div data-c="CommitPanel" class="commit-panel">${C.Hint({ message: Texts.selectCommit })}</div>`;
     const ready = state === 'ready' || state === 'empty';
     const files = state === 'empty' ? [] : details.files;
@@ -2453,7 +2488,8 @@ const C = {
           : state === 'empty'
             ? C.Hint({ message: Texts.commitEmpty })
             : C.CommitFiles({ files, open, view, collapsed, pointed });
-    return `<div data-c="CommitPanel" class="commit-panel">${header}<div class="fill v">${content}</div></div>`;
+    const review = notes ? C.ReviewNotes({ notes: notes.list, selected: notes.selected }) : '';
+    return `<div data-c="CommitPanel" class="commit-panel">${header}<div class="fill v">${content}</div>${review}</div>`;
   },
 
   PickedCommitsPanel({ commits, together, open, view = 'list' }) {
@@ -2533,7 +2569,44 @@ const C = {
     return `<div data-c="CommitFiles" class="commit-files">${rows}</div>`;
   },
 
-  ChangeRow({ change, side, depth, selected = false, writing = false, menu = '', hot = false }) {
+  ReviewNote({ from, to = from, text = '', state = 'open', reply, was, writing = false }) {
+    const where = `<span class="xs mono">${esc(NoteTexts.lines(from, to))}</span>`;
+    const chip = NoteTexts.states[state] ? `<span class="note-state ${state}">${esc(NoteTexts.states[state])}</span>` : '';
+    if (writing) {
+      const field = C.Input({ value: text, placeholder: NoteTexts.placeholder, lines: 3, focused: true });
+      const foot = `<div class="foot"><span class="xs muted">${esc(NoteTexts.keys)}</span><span class="fill"></span>${C.Button({ label: NoteTexts.cancel, variant: 'ghost' })}${C.Button({ label: NoteTexts.save, variant: 'primary', disabled: !text })}</div>`;
+      return `<div data-c="ReviewNote" class="review-note writing"><div class="head">${icon('message-square', 'sm')}${where}</div><div class="field">${field}</div>${foot}</div>`;
+    }
+    const buttons =
+      state === 'handled'
+        ? C.Button({ label: NoteTexts.reopen, variant: 'ghost', tooltip: NoteTexts.reopenTooltip }) + C.Button({ label: NoteTexts.close, icon: 'check', tooltip: NoteTexts.closeTooltip })
+        : C.Button({ label: NoteTexts.edit, variant: 'ghost' }) + C.Button({ icon: 'trash-2', variant: 'ghost', tooltip: NoteTexts.remove });
+    const old = was ? `<div class="was"><span class="xs muted">${esc(NoteTexts.was)}</span><pre>${esc(was.join('\n'))}</pre></div>` : '';
+    const answer = reply ? `<div class="reply"><span class="xs muted">${esc(NoteTexts.reply)}</span><div>${esc(reply)}</div></div>` : '';
+    return `<div data-c="ReviewNote" class="review-note ${state}"><div class="head">${icon('message-square', 'sm')}${where}${chip}<span class="fill"></span>${buttons}</div>${old}<div class="body">${esc(text)}</div>${answer}</div>`;
+  },
+
+  ReviewNoteRow({ note, selected = false }) {
+    const handled = note.state === 'handled';
+    const place = `${splitPath(note.path)[0]}:${note.from}`;
+    const where = `<span class="meta-chip">${esc(note.commit || (note.staged ? NoteTexts.staged : NoteTexts.uncommitted))}</span>`;
+    const chip = NoteTexts.states[note.state] ? `<span class="note-state ${note.state}">${esc(NoteTexts.states[note.state])}</span>` : '';
+    const content = `${icon(handled ? 'check' : 'message-square', 'sm', 'var(--muted)')}<div class="fill ellipsis sm">${esc(note.text)}</div>${chip}<span class="none xs mono muted" title="${esc(note.path)}">${esc(place)}</span>${where}`;
+    return C.ListRow({ content, selected, extraClass: 'note-row', name: 'ReviewNoteRow' });
+  },
+
+  ReviewNotes({ notes = [], selected }) {
+    if (!notes.length) return '';
+    const handled = notes.filter((note) => note.state === 'handled').length;
+    const waiting = handled ? `<span class="xs muted">${esc(NoteTexts.waiting(handled))}</span>` : '';
+    const copy = C.Button({ label: NoteTexts.copy, icon: 'copy', variant: 'ghost', disabled: !notes.length, tooltip: NoteTexts.copyTooltip });
+    const head = C.SectionHeader({ title: `${NoteTexts.title} (${thousands(notes.length)})`, action: waiting + copy });
+    const rows = notes.map((note, ix) => C.ReviewNoteRow({ note, selected: ix === selected })).join('');
+    const hint = `<div class="notes-hint xs muted">${esc(NoteTexts.hint[0])}<span class="mono">${esc(NoteTexts.command)}</span>${esc(NoteTexts.hint[1])}</div>`;
+    return `<div data-c="ReviewNotes" class="review-notes">${head}<div class="fill">${rows}</div>${hint}</div>`;
+  },
+
+  ChangeRow({ change, side, depth, selected = false, writing = false, menu = '', hot = false, notes = 0 }) {
     const labels = SideLabels[side];
     const move = labels.fileTooltip ? C.Button({ icon: labels.icon, variant: 'ghost', disabled: writing, tooltip: labels.fileTooltip }) : '';
     const thrown = labels.discards ? C.RowDiscard({ tooltip: change.kind === '?' ? DiscardTexts.untrackedFile : DiscardTexts.file, writing }) : '';
@@ -2541,7 +2614,8 @@ const C = {
     const file = splitPath(change.path)[0];
     const meta = change.meta ? `<span class="meta-chip" title="${esc(Texts.metaWith(file))}">meta</span>` : '';
     const warning = change.warning ? `<span class="row-warn" title="${esc(change.warning)}">${icon('triangle-alert', 'xs')}</span>` : '';
-    return C.FileRow({ kind: change.kind, path: change.path, depth, selected, trailing, name: 'ChangeRow', tag: meta + warning, hot });
+    const noted = notes ? `<span class="note-count" title="${esc(NoteTexts.count(notes))}">${icon('message-square', 'xs')}${notes}</span>` : '';
+    return C.FileRow({ kind: change.kind, path: change.path, depth, selected, trailing, name: 'ChangeRow', tag: meta + warning + noted, hot });
   },
 
   RowDiscard({ tooltip, writing = false }) {
@@ -2596,7 +2670,7 @@ const C = {
     );
   },
 
-  ChangesList({ changes, open, picked, pointed, draft = {}, committing = false, writing = false, failure, view = 'list', collapsed = [], operation, worktree, discard, hovered }) {
+  ChangesList({ changes, open, picked, pointed, draft = {}, committing = false, writing = false, failure, view = 'list', collapsed = [], operation, worktree, discard, hovered, notes }) {
     if (!changes) return `<div data-c="ChangesList" class="changes">${C.Loading({ message: Texts.readingChanges })}</div>`;
     const busy = writing || committing;
     const form = (worktree ? C.WorktreeBar({ tree: worktree }) : '') + (operation ? '' : C.CommitForm({ ...draft, staged: changes.staged.length, committing, writing, failure }));
@@ -2625,6 +2699,7 @@ const C = {
           writing: busy,
           selected: isPicked(change),
           hot: at(hovered, change),
+          notes: side === 'unstaged' && notes ? notes.list.filter((note) => !note.commit && note.path === change.path).length : 0,
           menu: at(pointed, change) ? C.FileMenu({ change, side, picked: isPicked(change) ? pickedHere : [], left: pointed.left, top: pointed.top, hot: pointed.hot }) : '',
         });
       const folderDiscard = labels.discards ? C.RowDiscard({ tooltip: DiscardTexts.folder, writing: busy }) : '';
@@ -2645,7 +2720,8 @@ const C = {
       return `<div class="change-section${kind}">${head}${body}</div>`;
     };
     const conflicts = conflicted.length ? section('conflicted') : '';
-    return `<div data-c="ChangesList" class="changes">${form}${bar}${conflicts}${section('staged', Texts.nothingStaged)}${section('unstaged', Texts.nothingUnstaged)}</div>`;
+    const review = notes ? C.ReviewNotes({ notes: notes.list, selected: notes.selected }) : '';
+    return `<div data-c="ChangesList" class="changes">${form}${bar}${conflicts}${section('staged', Texts.nothingStaged)}${section('unstaged', Texts.nothingUnstaged)}${review}</div>`;
   },
 
   FileBar({ diff, state = 'ready', writing = false, expanded = false, filePosition, tools = '' }) {
@@ -3485,7 +3561,7 @@ const C = {
     return `<div data-c="ScriptGraphCompare" class="animator-compare">${canvas}${C.GraphChanges({ diff, hidden })}</div>`;
   },
 
-  FileDiffPanel({ diff, mode = 'split', state = 'ready', writing = false, reason = '', selection, pointed, expanded = false, filePosition, menuOpen = false, hot, view = {}, look = {}, find, banner = '' }) {
+  FileDiffPanel({ diff, mode = 'split', state = 'ready', writing = false, reason = '', selection, pointed, expanded = false, filePosition, menuOpen = false, hot, view = {}, look = {}, find, banner = '', notes = [] }) {
     const kind = diff.kind || 'text';
     const modes = diff.unity ? UnityModes[diff.unity] : kind;
     const labels = diff.commit ? null : SideLabels[diff.side];
@@ -3516,7 +3592,8 @@ const C = {
         actions: labels && diff.change.kind === 'M' ? { side: diff.side, writing } : undefined,
         selection,
         pointed,
-        menu: pointed && labels ? C.LineMenu({ side: diff.side, selected: pointed.selected, changed: pointed.changed, left: pointed.left, top: pointed.top, hot: pointed.hot }) : '',
+        notes,
+        menu: pointed && labels ? C.LineMenu({ side: diff.side, selected: pointed.selected, changed: pointed.changed, left: pointed.left, top: pointed.top, hot: pointed.hot, notes: pointed.notes }) : '',
         look: { gaps: diff.unity ? 'scope-always' : 'scope', marks: 'bars', sides: textSides(diff), scroll: true, whole: true, hints: diff.hints, find, ...look },
       });
       const whole = look.whole !== false && diff.unchanged && diff.hunks.length;

@@ -22,6 +22,7 @@ use crate::{
         Stash, Tracking, Underway, UpstreamRewritten, Version, WorkingChanges, WorktreeChanges,
         WorktreeStart, changes_elsewhere, short_id,
     },
+    review::{self, Draft, Placed, Stamp, Unreadable},
     ui::{Failure, Job, Load, run_in_background},
 };
 
@@ -132,6 +133,18 @@ pub(crate) struct Repository {
     chosen_pull_mode: Option<PullMode>,
     pull_mode_save: Job,
     push_once_read: bool,
+    notes: Arc<Vec<Placed>>,
+    notes_problem: Option<SharedString>,
+    notes_seen: Stamp,
+    notes_read: Job,
+    notes_write: Job,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NoteChange {
+    Reword(String, String),
+    Reopen(String),
+    Remove(String),
 }
 
 impl EventEmitter<RepositoryEvent> for Repository {}
@@ -167,7 +180,103 @@ impl Repository {
             chosen_pull_mode: None,
             pull_mode_save: Job::default(),
             push_once_read: false,
+            notes: Arc::default(),
+            notes_problem: None,
+            notes_seen: Stamp::default(),
+            notes_read: Job::default(),
+            notes_write: Job::default(),
         }
+    }
+
+    pub(crate) fn notes(&self) -> &Arc<Vec<Placed>> {
+        &self.notes
+    }
+
+    pub(crate) fn notes_problem(&self) -> Option<&SharedString> {
+        self.notes_problem.as_ref()
+    }
+
+    pub(crate) fn add_note(&mut self, draft: Draft, source: Option<git::Revision>, cx: &mut Context<Self>) {
+        self.write_notes(move |repo| review::add(repo, repo.location(), draft, source), cx);
+    }
+
+    pub(crate) fn change_note(&mut self, change: NoteChange, cx: &mut Context<Self>) {
+        self.write_notes(
+            move |repo| {
+                review::change(repo, repo.location(), |notes| match change {
+                    NoteChange::Reword(id, text) => notes.reword(&id, text),
+                    NoteChange::Reopen(id) => notes.reopen(&id),
+                    NoteChange::Remove(id) => notes.remove(&id),
+                })
+            },
+            cx,
+        );
+    }
+
+    fn write_notes(
+        &mut self,
+        write: impl FnOnce(&Repo) -> Result<Vec<Placed>, Unreadable> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.repo().cloned() else {
+            return;
+        };
+        self.notes_read.cancel();
+        let task = run_in_background(
+            cx,
+            move || write(&repo),
+            |this, written, cx| {
+                this.notes_write.finish();
+                this.notes_seen = Stamp::default();
+                this.took_notes(written, cx);
+            },
+        );
+        self.notes_write.run(task);
+    }
+
+    pub(crate) fn check_notes(&mut self, cx: &mut Context<Self>) {
+        if self.notes_read.is_running() || self.notes_write.is_running() {
+            return;
+        }
+        let Some(repo) = self.repo().cloned() else {
+            return;
+        };
+        let (shown, seen) = (self.notes.clone(), self.notes_seen.clone());
+        let task = run_in_background(
+            cx,
+            move || {
+                if review::stamp(&repo, &shown) == seen {
+                    return None;
+                }
+                let read = review::read(&repo, repo.location());
+                let seen = review::stamp(&repo, read.as_deref().unwrap_or(&shown));
+                Some((read, seen))
+            },
+            |this, read, cx| {
+                this.notes_read.finish();
+                if let Some((read, seen)) = read {
+                    this.notes_seen = seen;
+                    this.took_notes(read, cx);
+                }
+            },
+        );
+        self.notes_read.run(task);
+    }
+
+    fn took_notes(&mut self, read: Result<Vec<Placed>, Unreadable>, cx: &mut Context<Self>) {
+        let (notes, problem) = match read {
+            Ok(notes) => (Some(notes), None),
+            Err(Unreadable(reason)) => (None, Some(SharedString::from(reason))),
+        };
+        let same_notes = notes.as_ref().is_none_or(|notes| *notes == *self.notes);
+        if same_notes && problem == self.notes_problem {
+            return;
+        }
+        if let Some(notes) = notes {
+            self.notes = Arc::new(notes);
+        }
+        self.notes_problem = problem;
+        cx.notify();
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -433,6 +542,7 @@ impl Repository {
 
     pub(crate) fn check_for_changes(&mut self, cx: &mut Context<Self>) {
         self.read_status(StatusCheck::UnlessBusy, cx);
+        self.check_notes(cx);
         if matches!(self.reading, Reading::ChangesOnly(_)) {
             return;
         }

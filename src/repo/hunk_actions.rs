@@ -175,6 +175,10 @@ impl HunkActions {
             .into_any_element()
     }
 
+    pub(crate) fn offers(&self, pressed: Option<Pressed>) -> bool {
+        pressed.is_some_and(|pressed| self.offers.for_press(pressed).iter().any(|group| !group.is_empty()))
+    }
+
     pub(crate) fn menu(&self, menu: PopupMenu, pressed: Option<Pressed>) -> PopupMenu {
         let groups = pressed
             .map(|pressed| self.offers.for_press(pressed))

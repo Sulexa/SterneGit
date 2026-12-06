@@ -1191,6 +1191,39 @@ const Catalog = (() => {
           ],
         },
         {
+          name: 'ReviewNote',
+          code: 'repo::review_note::note_card',
+          source: 'src/repo/review_note.rs',
+          about: 'A remark for the agent, drawn in a text comparison under the lines it covers. Open: the text, Edit and a bin. Being written: a field, Cancel and Save note. Handled: the agent marked it done and may have left a reply; Close note accepts, Reopen sends it back. Lines changed: the code under an open note moved on, so the note shows what it was written on.',
+          variants: [
+            ['Open', () => C.ReviewNote({ from: 33, text: 'read_to_string fails on a binary file: read the bytes and fall back to lossy text.' }), { w: 800, h: 110 }],
+            ['Being written', () => C.ReviewNote({ from: 16, to: 18, writing: true }), { w: 800, h: 170 }],
+            ['Handled, with a reply', () => C.ReviewNote({ from: 33, state: 'handled', text: 'read_to_string fails on a binary file: read the bytes and fall back to lossy text.', reply: 'Reads the bytes and falls back to String::from_utf8_lossy. Added a test.' }), { w: 800, h: 170 }],
+            ['Lines changed', () => C.ReviewNote({ from: 16, to: 18, state: 'outdated', text: 'Move this check to the caller.', was: ['        if change.kind == ChangeKind::Conflicted {', '            return self.conflicted(change);', '        }'] }), { w: 800, h: 190 }],
+          ],
+        },
+        {
+          name: 'ReviewNotes',
+          code: 'repo::review_notes::review_notes',
+          source: 'src/repo/review_notes.rs',
+          about: 'The list of open review notes of the repository, under the files in the changes list and in the commit panel. It is drawn only once there is a note. Each ReviewNoteRow holds the text, the file and line, and Uncommitted, Staged or the commit the note was written on. Copy puts them on the clipboard as Markdown; the line under the list names the command that makes the agent read them.',
+          variants: [
+            ['With notes', () => C.ReviewNotes({ notes: [{ path: 'src/git/patch.rs', from: 33, text: 'read_to_string fails on a binary file.' }, { path: 'src/git/command.rs', from: 88, text: 'This unwrap panics when git is not on the PATH.', state: 'handled' }, { path: 'src/repo/commit_panel.rs', from: 52, commit: '9c1e4a7', text: 'This key must hold the commit id too.' }] }), { w: 480, h: 200 }],
+          ],
+        },
+        {
+          name: 'ReviewNoteRow',
+          code: 'repo::review_notes::review_notes',
+          source: 'src/repo/review_notes.rs',
+          about: 'One note in the ReviewNotes list: a speech bubble while it is open and a check once the agent handled it, the text on one line, its state, the file and line, and where it was written. A click on an uncommitted note opens its file at the note; a click on a note on a commit selects that commit.',
+          variants: [
+            ['Open, uncommitted', () => C.ReviewNoteRow({ note: { path: 'src/git/patch.rs', from: 33, text: 'read_to_string fails on a binary file.' } }), { w: 480 }],
+            ['Handled', () => C.ReviewNoteRow({ note: { path: 'src/git/command.rs', from: 88, text: 'This unwrap panics when git is not on the PATH.', state: 'handled' } }), { w: 480 }],
+            ['Lines changed, staged', () => C.ReviewNoteRow({ note: { path: 'src/git/status.rs', from: 12, text: 'Sort before comparing.', state: 'outdated', staged: true } }), { w: 480 }],
+            ['On a commit', () => C.ReviewNoteRow({ note: { path: 'src/repo/commit_panel.rs', from: 52, commit: '9c1e4a7', text: 'This key must hold the commit id too.' } }), { w: 480 }],
+          ],
+        },
+        {
           name: 'LineMenu',
           code: 'repo::hunk_actions::HunkActions::menu',
           source: 'src/repo/hunk_actions.rs',

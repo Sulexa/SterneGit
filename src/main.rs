@@ -15,6 +15,7 @@ mod plugin;
 #[cfg_attr(not(test), expect(dead_code, unused_imports))]
 mod read;
 mod repo;
+mod review;
 mod settings;
 #[cfg(test)]
 mod test_server;

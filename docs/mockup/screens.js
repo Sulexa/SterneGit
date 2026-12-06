@@ -254,6 +254,40 @@ const Screens = (() => {
       }),
     });
 
+  const noteAnchors = {
+    binary: { hunk: 1, line: 3, from: 33, to: 33 },
+    caller: { hunk: 0, line: 5, from: 16, to: 18 },
+  };
+  const noteTexts = {
+    binary: 'A conflicted file is not always text. read_to_string fails on a binary one: read the bytes and fall back to lossy text.',
+    caller: 'file_patch should not know about conflicts. Move this check to the caller in patch_view.',
+    command: 'This unwrap panics when git is not on the PATH. Return the error instead.',
+    panel: 'Two selected commits can share a file: this key must hold the commit id too.',
+  };
+  const fileNote = (name, extra = {}) => ({ path: fileDiff.change.path, text: noteTexts[name], ...noteAnchors[name], ...extra });
+  const commandNote = { path: 'src/git/command.rs', from: 88, to: 88, text: noteTexts.command };
+  const panelNote = { path: commitFileDiff.change.path, commit: history.commits[selected].id, hunk: 0, line: 3, from: commitFileDiff.hunks[0].lines[3][2], to: commitFileDiff.hunks[0].lines[3][2], text: noteTexts.panel };
+  const rewritten = (diff, hunkIx, lineIx, text) => ({
+    ...diff,
+    hunks: diff.hunks.map((h, hx) => (hx === hunkIx ? { ...h, lines: h.lines.map((entry, ix) => (ix === lineIx ? [...entry.slice(0, 3), text] : entry)) } : h)),
+  });
+  const noteReply = 'Reads the bytes and falls back to String::from_utf8_lossy. Added a test with a binary conflicted file.';
+  const lossyDiff = rewritten(fileDiff, 1, 3, '        let contents = String::from_utf8_lossy(&std::fs::read(self.workdir().join(&change.path))?).into_owned();');
+  const movedDiff = rewritten(fileDiff, 0, 3, '        if change.is_conflicted() {');
+  const noteScreen = ({ shown = [], list = shown, diff = fileDiff, mode = 'split', pointed, selection, light = false }) =>
+    C.SterneGit({
+      topBar: topBar(),
+      tabStrip: tabStrip(),
+      light,
+      body: repo({
+        wipSelected: true,
+        left: false,
+        middle: C.FileDiffPanel({ diff, mode, pointed, selection, notes: shown, look: { whole: false } }),
+        right: C.ChangesList({ changes, open: openFile, notes: { list } }),
+      }),
+    });
+  const openNotes = [fileNote('caller'), fileNote('binary')];
+
   return [
     {
       id: 'welcome',
@@ -991,6 +1025,73 @@ const Screens = (() => {
           overlays: C.Menu({ items: Menus.Edit, left: 76, top: 32, hot: 'Find…' }),
         }),
     },
+    ...(() => [
+      {
+        id: 'review-note-menu',
+        title: 'Review notes — add a note',
+        about: "Reviewing code an agent wrote ends in remarks to send back. A right-click on a line of any text comparison ends with Add a note…; inside a selection on one side it reads Add a note on 3 lines… and the note covers them. It is there for uncommitted changes, staged ones, a commit, several picked commits and a pull request: on the last three the menu holds nothing else. A hunk header offers no note.",
+        source: 'src/repo/file_diff_panel/notes.rs',
+        render: () => noteScreen({ pointed: { hunk: 1, line: 3, left: 132, top: 12, hot: NoteTexts.add(0), notes: true } }),
+      },
+      {
+        id: 'review-note-writing',
+        title: 'Review notes — writing',
+        about: "The note opens under the line, in the column of the side it is written on, its field focused. Ctrl+Enter or Save note keeps it; Esc or Cancel drops it and leaves the file open. Enter makes a new line. A note is plain text: say what should change, as you would to the agent.",
+        source: 'src/repo/review_note.rs',
+        render: () => noteScreen({ shown: [fileNote('caller'), fileNote('binary', { writing: true })], list: [fileNote('caller')] }),
+      },
+      {
+        id: 'review-notes',
+        title: 'Review notes — saved',
+        about: "Saved notes stay in the comparison, under their lines, with Edit and a bin. A file with notes shows their number in the changes list. Once there is a note, Review notes sits at the bottom of the right panel, whatever it shows: every note of this working folder and every note on a commit, with the text, the file and line, and Uncommitted, Staged or the commit it was written on. A click on an uncommitted note opens its file at the note; a click on a commit note selects that commit. Copy puts the open notes on the clipboard as Markdown, with the file, the lines and the code under each. The notes live in sternegit/review-notes.json inside the repository's git folder, shared by its worktrees and never committed. Typing /review-notes in the agent's session makes it read that file, change the code and answer each note.",
+        source: 'src/repo/review_notes.rs',
+        render: () => noteScreen({ shown: openNotes, list: [...openNotes, commandNote, panelNote] }),
+      },
+      {
+        id: 'review-notes-light',
+        title: 'Review notes — saved, light theme',
+        about: "The same notes in the light theme.",
+        source: 'src/repo/review_notes.rs',
+        render: () => noteScreen({ shown: openNotes, list: [...openNotes, commandNote, panelNote], light: true }),
+      },
+      {
+        id: 'review-note-handled',
+        title: 'Review notes — handled by the agent',
+        about: "The agent changed the code and marked the note Handled, with a short reply. SterneGit rereads the notes file every few seconds, so the state shows without a refresh; the comparison above the note already shows the new code, and when the noted lines changed the note also shows the code it was written on. The list counts the notes waiting for you. Close note says the change answers it: the note leaves the comparison and the list. Reopen says it does not: the note is open again, the reply kept under it, and the next /review-notes picks it up.",
+        source: 'src/repo/review_note.rs',
+        render: () => {
+          const handled = fileNote('binary', { state: 'handled', reply: noteReply, was: [fileDiff.hunks[1].lines[3][3]] });
+          return noteScreen({ diff: lossyDiff, shown: [fileNote('caller'), handled], list: [fileNote('caller'), handled, commandNote, panelNote] });
+        },
+      },
+      {
+        id: 'review-note-outdated',
+        title: 'Review notes — its lines changed',
+        about: "The lines under an open note changed and nobody marked it handled: an edit of yours, or an agent that touched the code for another reason. The note says Lines changed and shows the code it was written on, so the remark still reads. When its lines only moved, the note follows them and says nothing. When they are gone it stays at its old line number, or at the last line of a file that got shorter.",
+        source: 'src/repo/review_note.rs',
+        render: () => {
+          const stale = fileNote('caller', { state: 'outdated', was: fileDiff.hunks[0].lines.slice(3, 6).map((entry) => entry[3]) });
+          return noteScreen({ diff: movedDiff, shown: [stale, fileNote('binary')], list: [stale, fileNote('binary'), commandNote, panelNote] });
+        },
+      },
+      {
+        id: 'review-notes-commit',
+        title: 'Review notes — on a commit',
+        about: "A note on a commit's comparison is kept with the full commit id, so the agent knows which version of the line is meant. The commit panel shows the same Review notes list under the files. A commit never changes, so its notes never say Lines changed; after an amend or a rebase the note stays with the old commit id and shows only in the list.",
+        source: 'src/repo/file_diff_panel/notes.rs',
+        render: () =>
+          C.SterneGit({
+            topBar: topBar(),
+            tabStrip: tabStrip(),
+            body: repo({
+              selectedRow: selected,
+              left: false,
+              middle: C.FileDiffPanel({ diff: commitFileDiff, mode: 'split', notes: [panelNote] }),
+              right: C.CommitPanel({ commit: history.commits[selected], details: commitDetails, open: commitFileDiff.change.path, notes: { list: [...openNotes, commandNote, panelNote], selected: 3 } }),
+            }),
+          }),
+      },
+    ])(),
     {
       id: 'picture-split',
       title: 'Compare pictures — Split',

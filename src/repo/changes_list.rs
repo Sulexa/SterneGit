@@ -22,8 +22,10 @@ use super::{
     file_menu::{history_item, many_on_disk_items, on_disk_items},
     file_tree::{FileTreeRow, file_rows, is_inside},
     navigation::OpenFile,
+    review_notes::note_count,
 };
 use crate::{
+    review::Placed,
     git::{ChangeKind, FileChange, Scope, Side, WorkingChanges, side_label},
     ui::{
         self, BySide, FilePlace, FileView, FileViewToggle, Folded, Handler, Look as _, Pick,
@@ -270,6 +272,7 @@ impl SideRows {
 #[derive(Clone)]
 struct RowActions {
     root: Option<Arc<Path>>,
+    noted: Arc<Vec<Placed>>,
     writing: bool,
     picked: Rc<Picked<OpenFile>>,
     on_open: Option<Handler<(Side, FileChange)>>,
@@ -451,6 +454,7 @@ impl ChangesList {
             scrolls,
             actions: RowActions {
                 root: None,
+                noted: Arc::default(),
                 writing: false,
                 picked: Rc::default(),
                 on_open: None,
@@ -472,6 +476,11 @@ impl ChangesList {
 
     pub(crate) fn root(mut self, root: Option<Arc<Path>>) -> Self {
         self.actions.root = root;
+        self
+    }
+
+    pub(crate) fn noted(mut self, notes: Arc<Vec<Placed>>) -> Self {
+        self.actions.noted = notes;
         self
     }
 
@@ -944,7 +953,16 @@ fn change_row(
             cx,
         )
     });
-    let tags = tags_of(tags);
+    let notes = actions
+        .noted
+        .iter()
+        .filter(|placed| {
+            let note = &placed.note;
+            note.commit().is_none() && note.is_staged() == (side == Side::Staged) && note.file == change.path.as_ref()
+        })
+        .count();
+    let noted = (notes > 0).then(|| note_count(format!("notes/{id}"), notes, cx));
+    let tags = tags_of(tags.chain(noted));
     let discard = match (side, discard_label(change), actions.on_discard.clone()) {
         (Side::Unstaged, Some(label), Some(on_discard)) => {
             let discarded = change.clone();

@@ -147,6 +147,15 @@ impl Repo {
         RefDigest::of(&self.local())
     }
 
+    pub(crate) fn index_file(&self) -> PathBuf {
+        self.local().index_path()
+    }
+
+    pub(crate) fn shared_git_folder(&self) -> PathBuf {
+        let repo = self.local();
+        repo.current_dir().join(repo.common_dir())
+    }
+
     fn local(&self) -> gix::Repository {
         self.repo.to_thread_local()
     }
