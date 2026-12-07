@@ -6,7 +6,7 @@ use std::{
 };
 
 use gix::ObjectId;
-use gpui_kit::{Context, EventEmitter, SharedString};
+use gpui_kit::{App, Context, EventEmitter, SharedString};
 
 use super::{
     operation::{self, Finish, Operated, Operation, Outcome},
@@ -35,6 +35,7 @@ pub(crate) use questions::QuestionChange;
 pub(crate) enum RepositoryEvent {
     HistoryRead,
     ChangesRead,
+    WorktreesRead,
     Fetched,
     Committed,
     Unpublished,
@@ -536,7 +537,7 @@ impl Repository {
                 this.opened.finish(result);
                 if let Some(opened) = this.opened.value() {
                     if matches!(this.reading, Reading::WholeRepository) {
-                        this.elsewhere = opened.history.worktree_changes.clone();
+                        this.elsewhere = beside_their_files(opened.history.worktree_changes.clone(), cx);
                     }
                     this.read_status(StatusCheck::Forced, cx);
                     if std::mem::take(&mut this.push_once_read) {
@@ -604,10 +605,11 @@ impl Repository {
                 let moved = this
                     .history()
                     .is_some_and(|history| changes_rows_moved(history, &read));
-                this.elsewhere = read;
+                this.elsewhere = beside_their_files(read, cx);
                 if moved && !this.opened.is_loading() {
                     this.refresh(cx);
                 }
+                cx.emit(RepositoryEvent::WorktreesRead);
                 cx.notify();
             },
         );
@@ -1505,6 +1507,16 @@ impl Repository {
         cx.emit(RepositoryEvent::ChangesRead);
         cx.notify();
     }
+}
+
+fn beside_their_files(read: Vec<WorktreeChanges>, cx: &App) -> Vec<WorktreeChanges> {
+    let side_files = Readers::side_files_in(cx);
+    read.into_iter()
+        .map(|read| WorktreeChanges {
+            location: read.location,
+            changes: Arc::new(Arc::unwrap_or_clone(read.changes).with_side_files(side_files.clone())),
+        })
+        .collect()
 }
 
 fn changes_rows_moved(history: &History, read: &[WorktreeChanges]) -> bool {

@@ -151,7 +151,7 @@ fn hash_size_and_modified_time(path: &Path, hasher: &mut DefaultHasher) {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct WorkingChanges {
     pub(crate) conflicted: Vec<FileChange>,
     pub(crate) unstaged: Vec<FileChange>,

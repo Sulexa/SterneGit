@@ -254,6 +254,7 @@ impl RepoView {
             cx.subscribe_in(&repository, window, |this, _, event, window, cx| match event {
                 RepositoryEvent::HistoryRead => this.on_history_read(cx),
                 RepositoryEvent::ChangesRead => this.on_changes_read(cx),
+                RepositoryEvent::WorktreesRead => this.reread_worktree_if_stale(cx),
                 RepositoryEvent::Committed | RepositoryEvent::Fetched => {}
                 RepositoryEvent::Unpublished => open_publish(this.repository.clone(), window, cx),
                 RepositoryEvent::Operated(operated) => {
@@ -459,6 +460,7 @@ impl RepoView {
     }
 
     fn on_history_read(&mut self, cx: &mut Context<Self>) {
+        self.reread_worktree_if_stale(cx);
         self.read_remotes(cx);
         self.find_commits_again(cx);
         if self.file_history.is_some() {
@@ -839,6 +841,8 @@ impl RepoView {
                 working: Working::new(repository, commit_form),
                 _events: events,
             });
+        } else {
+            self.reread_worktree_if_stale(cx);
         }
         self.close_file(cx);
         self.target = Target::Worktree {
@@ -851,6 +855,18 @@ impl RepoView {
                 .scroll_to_item(row, ScrollStrategy::Nearest);
         }
         cx.notify();
+    }
+
+    fn reread_worktree_if_stale(&mut self, cx: &mut Context<Self>) {
+        let Some(elsewhere) = &self.elsewhere else {
+            return;
+        };
+        let digest = |changes: Option<&Arc<WorkingChanges>>| changes.map(|changes| changes.digest);
+        let read_by_the_poll = digest(self.repository.read(cx).changes_elsewhere(&elsewhere.location));
+        let shown = elsewhere.working.repository.clone();
+        if read_by_the_poll.is_some() && read_by_the_poll != digest(shown.read(cx).changes()) {
+            shown.update(cx, |repository, cx| repository.check_for_changes(cx));
+        }
     }
 
     fn on_worktree_changes_read(&mut self, cx: &mut Context<Self>) {
