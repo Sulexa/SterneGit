@@ -86,6 +86,7 @@ pub(crate) struct Target {
     pub(crate) type_name: String,
     pub(crate) object: String,
     pub(crate) script: Option<String>,
+    pub(crate) root: bool,
 }
 
 impl Lookup {

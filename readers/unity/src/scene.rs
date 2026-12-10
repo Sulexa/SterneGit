@@ -137,6 +137,11 @@ pub(crate) fn object_names(documents: &[Document], lookup_assets: &HashMap<Strin
         .filter(|document| document.class_id == PREFAB_INSTANCE)
         .map(|document| (document.file_id, instance_name(&document.body, lookup_assets)))
         .collect();
+    let stripped_owners: HashMap<i64, i64> = documents
+        .iter()
+        .filter(|document| document.class_id == GAME_OBJECT && document.stripped)
+        .filter_map(|document| Some((document.file_id, instance_of(&document.body)?)))
+        .collect();
     let mut names = HashMap::new();
     for document in documents {
         let owner = owner_id(&document.body);
@@ -147,7 +152,12 @@ pub(crate) fn object_names(documents: &[Document], lookup_assets: &HashMap<Strin
         } else if document.class_id == PREFAB_INSTANCE {
             instances.get(&document.file_id).cloned()
         } else {
-            owner.and_then(|owner| game_objects.get(&owner).cloned())
+            owner.and_then(|owner| {
+                game_objects
+                    .get(&owner)
+                    .or_else(|| stripped_owners.get(&owner).and_then(|instance| instances.get(instance)))
+                    .cloned()
+            })
         }
         .or_else(|| non_empty(name_of(&document.body)));
         let kind = if document.class_id == GAME_OBJECT {
@@ -179,6 +189,7 @@ pub(crate) fn source_prefabs(documents: &[Document]) -> Vec<String> {
 
 pub(crate) fn targets_of(guid: &str, documents: &[Document]) -> HashMap<(String, i64), Target> {
     let names = object_names(documents, &HashMap::new());
+    let roots = root_objects(documents);
     documents
         .iter()
         .map(|document| {
@@ -187,9 +198,19 @@ pub(crate) fn targets_of(guid: &str, documents: &[Document]) -> HashMap<(String,
                 type_name: document.type_name.clone(),
                 object,
                 script: None,
+                root: roots.contains(&document.file_id),
             };
             ((guid.to_owned(), document.file_id), target)
         })
+        .collect()
+}
+
+fn root_objects(documents: &[Document]) -> HashSet<i64> {
+    documents
+        .iter()
+        .filter(|document| !document.stripped && matches!(document.class_id, TRANSFORM | RECT_TRANSFORM))
+        .filter(|transform| file_id(transform.body.get("m_Father")).is_none())
+        .filter_map(|transform| owner_id(&transform.body))
         .collect()
 }
 
@@ -443,7 +464,7 @@ impl<'a> Hierarchy<'a> {
                 name: names.get(&key).cloned().unwrap_or_default(),
                 role: Role::Instance { source: source.clone() },
                 parent,
-                parts: self.instance_parts(&document.body, source.as_deref(), parent_name),
+                parts: self.instance_parts(key, &document.body, source.as_deref(), parent_name),
             };
         }
         let root_of = (parent.is_none() && self.kind == UnityKind::Prefab).then(|| file_name(self.path).to_owned());
@@ -479,7 +500,7 @@ impl<'a> Hierarchy<'a> {
         }
     }
 
-    fn instance_parts(&self, body: &Node, source: Option<&str>, parent: Option<String>) -> Vec<Part> {
+    fn instance_parts(&self, instance: Key, body: &Node, source: Option<&str>, parent: Option<String>) -> Vec<Part> {
         let mut parts: Vec<Part> = vec![Part {
             key: "game-object".to_owned(),
             title: "Prefab instance".to_owned(),
@@ -508,7 +529,7 @@ impl<'a> Hierarchy<'a> {
             self.lookup
                 .targets
                 .iter()
-                .find(|((owner, _), target)| owner == guid && target.type_name == "GameObject")
+                .find(|((owner, _), target)| owner == guid && target.root)
                 .map(|(_, target)| target.object.clone())
         });
         for change in modifications(body) {
@@ -546,7 +567,32 @@ impl<'a> Hierarchy<'a> {
         for part in &mut parts {
             finish_rotation(&mut part.fields);
         }
+        parts.extend(self.added_parts(instance, source, root_object.as_deref()));
         parts
+    }
+
+    fn added_parts(&self, instance: Key, source: Option<&str>, root: Option<&str>) -> Vec<Part> {
+        self.order
+            .iter()
+            .filter_map(|id| self.document(*id))
+            .filter(|document| !document.stripped && !matches!(document.class_id, GAME_OBJECT | PREFAB_INSTANCE))
+            .filter_map(|component| {
+                let owner = self.document(owner_id(&component.body)?)?;
+                (owner.stripped && owner.class_id == GAME_OBJECT && instance_of(&owner.body) == Some(instance)).then_some((component, owner))
+            })
+            .map(|(component, owner)| {
+                let mut part = component_part(component, self.lookup);
+                let object = source
+                    .zip(file_id(owner.body.get("m_CorrespondingSourceObject")))
+                    .and_then(|(guid, id)| self.lookup.targets.get(&(guid.to_owned(), id)))
+                    .map(|target| target.object.as_str())
+                    .filter(|object| !object.is_empty() && Some(*object) != root);
+                if let Some(object) = object {
+                    part.title = format!("{object} › {}", part.title);
+                }
+                part
+            })
+            .collect()
     }
 }
 
@@ -800,7 +846,7 @@ fn shader_name(reference: &Node, lookup: &Lookup) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Model, Role, object_names};
+    use super::{Model, Role, object_names, targets_of};
     use crate::{
         names::UnityKind,
         value::{Lookup, Value},
@@ -893,6 +939,100 @@ Transform:
         let crown = script.fields.iter().find(|field| field.label == "Crown").map(|field| field.value.text());
         assert_eq!(crown.as_deref(), Some("Crown (Transform)"));
         assert_eq!(script.script.as_deref(), Some("SlimeController"));
+    }
+
+    const SLIME_GUID: &str = "5e1f0a2b3c4d4e5f8a9b0c1d2e3f4a5b";
+
+    fn instance_scene(extra: &str) -> String {
+        format!(
+            "%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &900
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  m_Modification:
+    m_TransformParent: {{fileID: 0}}
+    m_Modifications:
+    - target: {{fileID: 400, guid: {SLIME_GUID}, type: 3}}
+      propertyPath: m_LocalPosition.x
+      value: 1
+      objectReference: {{fileID: 0}}
+    - target: {{fileID: 410, guid: {SLIME_GUID}, type: 3}}
+      propertyPath: m_LocalPosition.y
+      value: 2
+      objectReference: {{fileID: 0}}
+    m_AddedComponents: []
+  m_SourcePrefab: {{fileID: 100100000, guid: {SLIME_GUID}, type: 3}}
+{extra}"
+        )
+    }
+
+    fn instance_lookup() -> Lookup {
+        let mut lookup = lookup();
+        lookup.targets = targets_of(SLIME_GUID, &documents(PREFAB));
+        lookup.assets.insert(SLIME_GUID.to_owned(), "Assets/Slime.prefab".to_owned());
+        lookup.assets.insert("0cb05c4aa9b74db439d58c3d8a37a3ff".to_owned(), "Assets/Scripts/Tweener.cs".to_owned());
+        lookup
+    }
+
+    fn added_to(object: i64) -> String {
+        format!(
+            "--- !u!1 &901 stripped
+GameObject:
+  m_CorrespondingSourceObject: {{fileID: {object}, guid: {SLIME_GUID}, type: 3}}
+  m_PrefabInstance: {{fileID: 900}}
+  m_PrefabAsset: {{fileID: 0}}
+--- !u!114 &902
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {{fileID: 0}}
+  m_PrefabInstance: {{fileID: 0}}
+  m_PrefabAsset: {{fileID: 0}}
+  m_GameObject: {{fileID: 901}}
+  m_Enabled: 1
+  m_Script: {{fileID: 11500000, guid: 0cb05c4aa9b74db439d58c3d8a37a3ff, type: 3}}
+  m_Name:
+  duration: 0.2
+"
+        )
+    }
+
+    fn instance_titles(scene: &str) -> Vec<String> {
+        let model = Model::from_documents(UnityKind::Scene, &documents(scene), "Assets/Main.unity", &instance_lookup());
+        let instance = model.items.iter().find(|item| item.key == 900).expect("the instance is listed");
+        instance.parts.iter().map(|part| part.title.clone()).collect()
+    }
+
+    #[test]
+    fn overrides_name_their_object_unless_it_is_the_prefab_root() {
+        for _ in 0..20 {
+            let titles = instance_titles(&instance_scene(""));
+            assert_eq!(titles, ["Prefab instance", "Transform", "Crown › Transform"]);
+        }
+    }
+
+    #[test]
+    fn a_component_added_to_an_instance_child_shows_with_its_fields() {
+        let model = Model::from_documents(UnityKind::Scene, &documents(&instance_scene(&added_to(110))), "Assets/Main.unity", &instance_lookup());
+        let instance = model.items.iter().find(|item| item.key == 900).expect("the instance is listed");
+        let added = instance.parts.iter().find(|part| part.key == "902").expect("the added component is a part");
+        assert_eq!(added.title, "Crown › Tweener");
+        assert!(!added.overrides);
+        let labels: Vec<&str> = added.fields.iter().map(|field| field.label.as_str()).collect();
+        assert_eq!(labels, ["Enabled", "Duration"]);
+    }
+
+    #[test]
+    fn a_reference_to_an_added_component_names_its_instance() {
+        let scene = instance_scene(&added_to(110));
+        let names = object_names(&documents(&scene), &instance_lookup().assets);
+        assert_eq!(names.get(&902).map(|(name, _)| name.as_str()), Some("Slime"));
+    }
+
+    #[test]
+    fn a_component_added_to_the_instance_root_needs_no_object_name() {
+        let titles = instance_titles(&instance_scene(&added_to(100)));
+        assert!(titles.contains(&"Tweener".to_owned()), "{titles:?}");
     }
 
     #[test]
