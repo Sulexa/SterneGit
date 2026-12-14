@@ -25,6 +25,7 @@ gpui_kit::actions!(
         NextFile,
         FileAbove,
         FileBelow,
+        DiscardPicked,
         WholeWindow,
         PlayPause,
         SwitchVersion,

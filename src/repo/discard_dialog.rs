@@ -12,11 +12,12 @@ use gpui_kit::{
 
 use super::{
     changes_list::{DiscardQuestion, discard_question, last_commit_question},
+    navigation::OpenFile,
     repository::Repository,
 };
 use crate::{
-    git::{ChangeKind, FileChange, WorkingChanges},
-    ui::counted,
+    git::{ChangeKind, FileChange, Side, WorkingChanges},
+    ui::{Picked, counted},
 };
 
 const STASH_INSTEAD: &str = "Stash instead";
@@ -25,6 +26,27 @@ const STASH_INSTEAD: &str = "Stash instead";
 pub(crate) enum Discarded {
     Unstaged,
     ToLastCommit,
+}
+
+pub(crate) fn picked_to_discard(
+    shown: impl IntoIterator<Item = (Side, FileChange)>,
+    picked: &Picked<OpenFile>,
+) -> Option<(Vec<FileChange>, Discarded)> {
+    let side = picked.cursor().or_else(|| picked.keys().next())?.side;
+    let changes: Vec<FileChange> = shown
+        .into_iter()
+        .filter(|(shown_side, change)| {
+            *shown_side == side
+                && change.kind != ChangeKind::Conflicted
+                && picked.contains(&OpenFile { side, path: change.path.clone() })
+        })
+        .map(|(_, change)| change)
+        .collect();
+    let discarded = match side {
+        Side::Unstaged => Discarded::Unstaged,
+        Side::Staged => Discarded::ToLastCommit,
+    };
+    (!changes.is_empty()).then_some((changes, discarded))
 }
 
 pub(crate) fn confirm_discard(
@@ -153,8 +175,57 @@ pub(crate) fn confirm_discard_all(
 
 #[cfg(test)]
 mod tests {
-    use super::everything_question;
-    use crate::git::{ChangeKind, FileChange, WorkingChanges};
+    use super::{Discarded, everything_question, picked_to_discard};
+    use crate::{
+        git::{ChangeKind, FileChange, Side, WorkingChanges},
+        repo::navigation::OpenFile,
+        ui::Picked,
+    };
+
+    fn key(side: Side, path: &str) -> OpenFile {
+        OpenFile { side, path: path.to_owned().into() }
+    }
+
+    fn paths(changes: &[FileChange]) -> Vec<&str> {
+        changes.iter().map(|change| change.path.as_ref()).collect()
+    }
+
+    fn shown() -> Vec<(Side, FileChange)> {
+        vec![
+            (Side::Unstaged, change(ChangeKind::Conflicted, "both.txt")),
+            (Side::Staged, change(ChangeKind::Modified, "a.txt")),
+            (Side::Staged, change(ChangeKind::Added, "b.txt")),
+            (Side::Unstaged, change(ChangeKind::Modified, "a.txt")),
+            (Side::Unstaged, change(ChangeKind::Untracked, "c.txt")),
+            (Side::Unstaged, change(ChangeKind::Modified, "d.txt")),
+        ]
+    }
+
+    #[test]
+    fn picked_unstaged_files_are_discarded_in_list_order() {
+        let picked = Picked::with(
+            [key(Side::Unstaged, "d.txt"), key(Side::Unstaged, "a.txt")],
+            key(Side::Unstaged, "a.txt"),
+        );
+        let (changes, discarded) = picked_to_discard(shown(), &picked).expect("two files are picked");
+        assert_eq!(paths(&changes), ["a.txt", "d.txt"]);
+        assert_eq!(discarded, Discarded::Unstaged);
+    }
+
+    #[test]
+    fn picked_staged_files_go_back_to_the_last_commit() {
+        let picked = Picked::only(key(Side::Staged, "a.txt"));
+        let (changes, discarded) = picked_to_discard(shown(), &picked).expect("one file is picked");
+        assert_eq!(paths(&changes), ["a.txt"]);
+        assert_eq!(discarded, Discarded::ToLastCommit);
+    }
+
+    #[test]
+    fn nothing_picked_a_conflict_or_a_file_no_longer_shown_discards_nothing() {
+        assert!(picked_to_discard(shown(), &Picked::default()).is_none());
+        assert!(picked_to_discard(shown(), &Picked::only(key(Side::Unstaged, "both.txt"))).is_none());
+        assert!(picked_to_discard(shown(), &Picked::only(key(Side::Unstaged, "gone.txt"))).is_none());
+    }
 
     fn change(kind: ChangeKind, path: &str) -> FileChange {
         FileChange::new(path.as_bytes(), None, kind)

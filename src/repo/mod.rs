@@ -78,7 +78,7 @@ use gpui_kit::{
 use crate::{
     accounts,
     actions::{
-        CloseDiff, CopyHash, FILES_CONTEXT, Fetch, FileAbove, FileBelow, Find, FindNext,
+        CloseDiff, CopyHash, DiscardPicked, FILES_CONTEXT, Fetch, FileAbove, FileBelow, Find, FindNext,
         FindPrevious, NewerCommit, NextChange, NextFile, OlderCommit, PickNewerCommit,
         PickOlderCommit, PreviousChange, PreviousFile, Refresh, WholeWindow,
     },
@@ -111,7 +111,7 @@ use tag_menu::{
 use stash_menu::{StashAction, StashMenu};
 use branch_menu::{BranchAction, BranchMenu, PullOffers, confirm_delete, copy_branch_name, flow_starts};
 use changes_list::{ChangesList, SideFolds, SideScrolls};
-use discard_dialog::{Discarded, confirm_discard, confirm_discard_all};
+use discard_dialog::{Discarded, confirm_discard, confirm_discard_all, picked_to_discard};
 use commit_find::CommitFind;
 use commit_form::CommitForm;
 use commit_panel::{CommitPanel, OpenCommitFile, ShowFileHistory, copy_commit_hash};
@@ -1761,6 +1761,27 @@ impl RepoView {
         confirm_discard(repository, changes, discarded, window, cx);
     }
 
+    fn discard_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.target, Target::WorkingTree { .. } | Target::Worktree { .. }) {
+            return;
+        }
+        let working = self.working();
+        if working.repository.read(cx).is_writing() {
+            return;
+        }
+        let picked = working.picked.current(self.target.working_file());
+        let shown = self
+            .files_in_order(Folds::Kept, cx)
+            .into_iter()
+            .filter_map(|file| match file {
+                Openable::Working(side, change) => Some((side, change)),
+                Openable::Commit(_) | Openable::Pull(_) => None,
+            });
+        if let Some((changes, discarded)) = picked_to_discard(shown, &picked) {
+            self.confirm_discard(changes, discarded, window, cx);
+        }
+    }
+
     fn confirm_discard_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let repository = self.working().repository.clone();
         let Some(changes) = repository.read(cx).changes().cloned() else {
@@ -2468,6 +2489,9 @@ impl Render for RepoView {
             .on_action(cx.listener(|this, _: &FileBelow, window, cx| {
                 this.step_file(Direction::Forward, Folds::Kept, cx);
                 this.focus_files(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DiscardPicked, window, cx| {
+                this.discard_picked(window, cx)
             }))
             .on_action(cx.listener(|this, _: &WholeWindow, window, cx| {
                 this.toggle_whole_window(window, cx)
